@@ -34,7 +34,8 @@ from analysis.smart_detail import build_smart_detail
 from analysis.smart_delta import compare_signals, compare_span
 from analysis.self_tests import build_self_tests, recent_hours
 from analysis.drive_info import build_drive_info
-from drives.connection import connection_facts
+from drives.connection import bay_facts, connection_facts
+from drives.locate import LocateError, Locator
 from database import db
 from settings import user_settings
 
@@ -77,6 +78,7 @@ job_registry = JobRegistry.from_config(
     capture_smart=collector.capture_smart,
     is_locked=collector.is_drive_locked,
 )
+locator = Locator()
 
 app = Flask(__name__)
 # Generous for a single probe file plus multipart overhead — no other
@@ -306,7 +308,9 @@ def drives():
             "stale_after_s": stale_after,
             "is_mounted": state.attachment.is_mounted,
             "label": state.label,
+            "bay": state.bay,
             "locked": state.locked,
+            "locate": _locate_status(ctx.guid),
             "first_seen": state.first_seen,
             "vitals": {
                 "temp": vitals.temp,
@@ -324,13 +328,67 @@ def drives():
     return jsonify(result)
 
 
+def _locate_status(guid: str) -> dict | None:
+    """The drive's locate run (drives.locate), with the server's time so the
+    UI can blink in step even when the browser's clock is off."""
+    status = locator.status(guid)
+    return {**status, "now": clock.now_iso()} if status else None
+
+
+# Tasks that read or write the drive from the host: its activity light is
+# already lit, and a secure erase must not be read under. Self-tests run
+# inside the drive, so locating one mid-test still works.
+_HOST_IO_CATEGORIES = {"Scan", "Maintenance"}
+
+
+def _host_io_task(guid: str) -> str | None:
+    """The name of a running task doing host I/O on the drive, or None."""
+    for job in job_registry.list_jobs():
+        if job.drive_guid == guid and job.status == JobStatus.RUNNING and job.category in _HOST_IO_CATEGORIES:
+            op_cls = OPERATIONS.get(job.operation)
+            return op_cls.name if op_cls else job.operation
+    return None
+
+
+@app.route("/api/drives/<guid>/locate", methods=["POST"])
+def locate_drive(guid):
+    """Blink a drive's activity light by reading it in bursts ({"action":
+    "start"} or "stop"); the drive's locate status. 409 when it can't start
+    (no block device, busy with a host-I/O task, can't be opened)."""
+    body = request.get_json() or {}
+    action = body.get("action")
+    if action not in ("start", "stop"):
+        return jsonify({"error": "'action' must be 'start' or 'stop'"}), 400
+    state = next((s for s in collector.get_drive_states() if s.context.guid == guid), None)
+    if state is None:
+        return jsonify({"error": "unknown drive"}), 404
+    if action == "stop":
+        locator.stop(guid)
+    else:
+        try:
+            locator.start(guid, state.context.block_device_path, busy=lambda: _host_io_task(guid))
+        except LocateError as e:
+            return jsonify({"error": str(e)}), 409
+    return jsonify({"guid": guid, "locate": _locate_status(guid)})
+
+
 @app.route("/api/drives/<guid>", methods=["PATCH"])
 def patch_drive(guid):
     body = request.get_json() or {}
-    if "label" not in body and "locked" not in body:
-        return jsonify({"error": "missing 'label' or 'locked'"}), 400
+    if not isinstance(body, dict) or not {"label", "locked", "bay"} & body.keys():
+        return jsonify({"error": "missing 'label', 'bay' or 'locked'"}), 400
 
     result = {"guid": guid}
+
+    if "bay" in body:
+        bay = body["bay"]
+        if bay is not None and not isinstance(bay, str):
+            return jsonify({"error": "'bay' must be a string or null"}), 400
+        if isinstance(bay, str):
+            bay = bay.strip()[:64] or None
+        if not collector.set_drive_bay(guid, bay):
+            return jsonify({"error": "unknown drive"}), 404
+        result["bay"] = bay
 
     if "label" in body:
         label = body["label"]
@@ -401,6 +459,8 @@ def drives_info():
             full_at=row["captured_at"] if row else None,
             connection=connection_facts(state.context.block_device),
             connection_at=now,
+            bay=state.bay,
+            bay_facts=bay_facts(state.context.block_device),
             manufacturer=state.traits.manufacturer,
             white_label=state.traits.white_label,
             block_device=state.context.block_device_path,

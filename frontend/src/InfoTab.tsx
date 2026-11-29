@@ -1,4 +1,6 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
+import { IconPencil } from "@tabler/icons-react"
 import type { Drive } from "./types"
 import AsOf from "./AsOf"
 import { DriveChipHeader } from "./DriveChip"
@@ -18,7 +20,12 @@ const VIEWS: { id: View; label: string }[] = [
    identity, media, interface, controller. Not health. Each drive's grouped
    boxes, stacked; the Compare sub-tab shows them as one table instead, a
    column per drive. */
-export default function InfoTab({ drives, selectedGuids }: { drives: Drive[]; selectedGuids: string[] }) {
+export default function InfoTab({ drives, selectedGuids, onSetBay }: {
+  drives: Drive[]
+  selectedGuids: string[]
+  /** Saves the bay the user typed for a drive (null clears it). */
+  onSetBay?: (guid: string, bay: string | null) => void
+}) {
   const loaded = useDriveInfo(selectedGuids)
   const [view, setView] = useState<View>("drives")
 
@@ -42,18 +49,32 @@ export default function InfoTab({ drives, selectedGuids }: { drives: Drive[]; se
           </button>
         ))}
       </nav>
-      {view === "table" ? <DriveInfoTable shown={shown} /> : shown.map(s => (
+      {view === "table" ? <DriveInfoTable shown={shown} onSetBay={onSetBay} /> : shown.map(s => (
         <section key={s.guid} className="info-drive">
           <DriveChipHeader drive={s.drive} className="info-drive-header" />
-          <DriveInfoGroups info={s.info} />
+          <DriveInfoGroups info={s.info} renderValue={bayRenderer(s.drive, onSetBay)} />
         </section>
       ))}
     </div>
   )
 }
 
-/** One drive's groups as boxes; also the Report's drive section. */
-export function DriveInfoGroups({ info, compact }: { info: DriveInfo; compact?: boolean }) {
+/** The Bay row's value, editable: from the live drive list (so a save shows
+    at once), not the info fetched when the selection changed. */
+function bayRenderer(drive: Drive | undefined, onSetBay?: (guid: string, bay: string | null) => void) {
+  return (row: DriveInfoRow): ReactNode | undefined =>
+    row.key === "bay" && drive
+      ? <BayValue value={drive.bay} onSave={onSetBay && (bay => onSetBay(drive.guid, bay))} />
+      : undefined
+}
+
+/** One drive's groups as boxes; also the Report's drive section (pass it
+    filledInfo: no empty rows there). renderValue replaces a row's value. */
+export function DriveInfoGroups({ info, compact, renderValue }: {
+  info: DriveInfo
+  compact?: boolean
+  renderValue?: (row: DriveInfoRow) => ReactNode | undefined
+}) {
   return (
     <div className={`info-groups${compact ? " info-groups-compact" : ""}`}>
       {info.groups.map(group => (
@@ -65,7 +86,7 @@ export function DriveInfoGroups({ info, compact }: { info: DriveInfo; compact?: 
           {group.rows.map(row => (
             <div key={row.key} className="info-row">
               <span className="info-row-label">{row.label}</span>
-              <InfoValue row={row} />
+              {renderValue?.(row) ?? <InfoValue row={row} />}
             </div>
           ))}
         </section>
@@ -83,7 +104,10 @@ function InfoValue({ row }: { row: DriveInfoRow }) {
   )
 }
 
-function DriveInfoTable({ shown }: { shown: { guid: string; drive: Drive | undefined; info: DriveInfo }[] }) {
+function DriveInfoTable({ shown, onSetBay }: {
+  shown: { guid: string; drive: Drive | undefined; info: DriveInfo }[]
+  onSetBay?: (guid: string, bay: string | null) => void
+}) {
   const layout = unionLayout(shown.map(s => s.info))
   return (
     <div className="info-table-wrap">
@@ -110,7 +134,8 @@ function DriveInfoTable({ shown }: { shown: { guid: string; drive: Drive | undef
                 <th scope="row" className="info-row-label">{label}</th>
                 {shown.map(s => {
                   const row = s.info.groups.find(g => g.id === group.id)?.rows.find(r => r.key === key)
-                  return <td key={s.guid}>{row ? <InfoValue row={row} /> : <span className="info-missing">—</span>}</td>
+                  const custom = row && bayRenderer(s.drive, onSetBay)(row)
+                  return <td key={s.guid}>{custom ?? (row ? <InfoValue row={row} /> : <span className="info-missing">—</span>)}</td>
                 })}
               </tr>
             ))}
@@ -118,5 +143,56 @@ function DriveInfoTable({ shown }: { shown: { guid: string; drive: Drive | undef
         ))}
       </table>
     </div>
+  )
+}
+
+/** The bay the user says the drive is in: their own words ("3", "Top row,
+    4"), since only they can see the chassis. Pencil to edit; Enter saves,
+    Escape cancels, saving it empty clears it. */
+function BayValue({ value, onSave }: { value: string | null; onSave?: (bay: string | null) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState("")
+  const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (editing) inputRef.current?.select() }, [editing])
+
+  const save = () => {
+    onSave?.(text.trim() || null)
+    setEditing(false)
+  }
+  if (editing) {
+    return (
+      <span className="info-row-value info-bay-edit">
+        <input
+          ref={inputRef}
+          className="info-bay-input"
+          value={text}
+          maxLength={64}
+          placeholder="e.g. 3, or Top row 4"
+          aria-label="Bay"
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter") save()
+            else if (e.key === "Escape") setEditing(false)
+          }}
+        />
+        <button className="tinted-btn tinted-btn-sm tint-cy" onClick={save}>Save</button>
+        <button className="text-link-btn info-bay-cancel" onClick={() => setEditing(false)}>Cancel</button>
+      </span>
+    )
+  }
+  return (
+    <span className="info-row-value info-bay">
+      {value ?? <span className="info-missing">Not set</span>}
+      {onSave && (
+        <button
+          className="icon-btn info-bay-btn"
+          aria-label={value ? "Edit bay" : "Set bay"}
+          title={value ? "Edit bay" : "Set bay: where this drive sits in the chassis"}
+          onClick={() => { setText(value ?? ""); setEditing(true) }}
+        >
+          <IconPencil size={12} />
+        </button>
+      )}
+    </span>
   )
 }

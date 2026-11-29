@@ -29,6 +29,12 @@
 .bar-red::before   { background: var(--re); }
 .bar-grey::before  { background: var(--bd2); }
 .bar-aging::before { background: var(--ag); }
+/* A flashing health bar, toggled on/off by the caller — wider and glowing,
+   then faint; still the health colour: the flash is the signal. Not used
+   yet: kept for alerts (e.g. Critical health). Locate flashes only the
+   selection dot (user, 2026-11-29: the bar was too much for it). */
+.drive-card.bar-flash-on::before  { width: 5px; filter: brightness(1.4); }
+.drive-card.bar-flash-off::before { opacity: 0.2; }
 /* Crimson and black stripes: unmistakably past Failing's solid red. */
 .bar-critical::before { background: repeating-linear-gradient(to bottom, var(--cr) 0 6px, #000 6px 12px); }
 
@@ -79,6 +85,9 @@
   background: transparent;
 }
 .drive-card.sel .dc-sel-btn { border-color: #8060b8; }
+/* Locating: the dot is the Locate light (LocateLight), its ring still
+   purple when selected. */
+.dc-sel-locate::after { content: none; }
 .drive-card.sel .dc-sel-btn::after {
   background: #a855f7;
   box-shadow: 0 0 5px rgba(168,85,247,0.65);

@@ -381,6 +381,17 @@ class Collector:
         db.set_drive_label(guid, label)
         return True
 
+    def set_drive_bay(self, guid: str, bay: str | None) -> bool:
+        """Update the bay the user says a drive is in. Returns False if the drive is unknown."""
+        with self._lock:
+            state = self._drive_states.get(guid)
+            if state is None:
+                logger.debug("set_drive_bay: unknown drive %s", guid)
+                return False
+            state.bay = bay
+        db.set_drive_bay(guid, bay)
+        return True
+
     def set_drive_locked(self, guid: str, locked: bool) -> bool:
         """Update a drive's locked state. Returns False if the drive is unknown."""
         with self._lock:
@@ -887,6 +898,7 @@ class Collector:
                 state.context.block_device = resolve_block_device(best_traits.serial)
                 record = db.get_drive_record(guid)
                 state.label = record["label"] if record else None
+                state.bay = record["bay"] if record else None
                 state.locked = bool(record["locked"]) if record else False
                 state.first_seen = record["first_seen"] if record else None
                 self._drive_states[guid] = state

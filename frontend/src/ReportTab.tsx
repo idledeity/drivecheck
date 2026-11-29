@@ -12,7 +12,7 @@ import { SelfTestCoverageRows } from "./SelfTestLights"
 import { DriveInfoGroups } from "./InfoTab"
 import { DriveChipHeader } from "./DriveChip"
 import { useSmartDetail } from "./smartDetail"
-import { useDriveInfo } from "./driveInfo"
+import { filledInfo, useDriveInfo } from "./driveInfo"
 import type { DriveInfo } from "./driveInfo"
 import { useDriveTestItems } from "./driveTests"
 import { makeModel } from "./driveCopyText"
@@ -156,7 +156,7 @@ function ReportDoc({ data }: { data: ReportData }) {
       </ReportSection>
 
       <ReportSection id={id("details")} title="Drive details">
-        {info ? <DriveInfoGroups info={info} /> : <p className="smart-empty">Drive details aren't available.</p>}
+        {info ? <DriveInfoGroups info={filledInfo(info)} /> : <p className="smart-empty">Drive details aren't available.</p>}
       </ReportSection>
 
       <ReportSection id={id("health")} title="Health">

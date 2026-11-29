@@ -17,7 +17,7 @@ _CONNECTION = {
 }
 
 
-def _build(kind, *, info=True, full=True, connection=None, descriptors=None):
+def _build(kind, *, info=True, full=True, connection=None, descriptors=None, bay=None, bay_facts=None):
     return build_drive_info(
         info=_INFO[kind] if info else None, info_at="2026-11-25T10:00:00+00:00",
         full=_FULL[kind] if full else None, full_at="2026-11-25T06:00:00+00:00",
@@ -25,6 +25,7 @@ def _build(kind, *, info=True, full=True, connection=None, descriptors=None):
         connection_at="2026-11-25T12:00:00+00:00",
         manufacturer="Seagate", white_label=None, block_device="/dev/sde",
         descriptors=descriptors or [("/dev/bus/1", "sat+megaraid,3"), ("/dev/sde", "sat")],
+        bay=bay, bay_facts=bay_facts,
     )
 
 
@@ -119,6 +120,34 @@ def test_rows_drive_does_not_report_are_left_out():
     rows = _rows(result)
     assert "model_family" not in rows        # not in smartctl's drive database
     assert "manufactured" not in rows
-    assert not any(r["value"] in (None, "") for r in rows.values())
+    # The user's bay is the one row kept without a value: the Info tab edits it.
+    assert not any(r["value"] in (None, "") for k, r in rows.items() if k != "bay")
     # The connection group still has the block device and paths.
     assert {r["key"] for r in _group(result, "connection")["rows"]} == {"block_device", "access_paths", "megaraid_device"}
+
+
+def test_location_always_has_the_users_bay_row():
+    location = _group(_build("exos_x16"), "location")
+    assert location["rows"] == [{"key": "bay", "label": "Bay", "value": None, "format": "text", "source": "user"}]
+    assert _rows(_build("exos_x16", bay="Top row, 4"))["bay"]["value"] == "Top row, 4"
+
+
+def test_location_detected_rows():
+    rows = _rows(_build("exos_x16", bay_facts={
+        "enclosure_slot_name": "SLOT 06", "enclosure_slot": "6", "enclosure_id": "0x500605b0000272bf",
+        "enclosure_vendor": "LSI", "enclosure_model": "SAS2X36", "enclosure_locate": True,
+        "sas_bay": "6", "sas_enclosure_id": "0x500605b0000272bf",
+        "usb_port": "2-1.3",
+    }))
+    assert rows["enclosure_slot"]["value"] == "SLOT 06"
+    assert rows["enclosure"]["value"] == "LSI SAS2X36 · 0x500605b0000272bf"
+    assert rows["sas_bay"]["value"] == "Bay 6 · enclosure 0x500605b0000272bf"
+    assert rows["usb_port"]["value"] == "2-1.3"
+    assert "pcie_slot" not in rows
+
+
+def test_enclosure_slot_name_without_its_number_gets_it():
+    rows = _rows(_build("exos_x16", bay_facts={"enclosure_slot_name": "Disk", "enclosure_slot": "3"}))
+    assert rows["enclosure_slot"]["value"] == "Disk (slot 3)"
+    rows = _rows(_build("exos_x16", bay_facts={"enclosure_slot_name": "3", "enclosure_slot": "3"}))
+    assert rows["enclosure_slot"]["value"] == "3"

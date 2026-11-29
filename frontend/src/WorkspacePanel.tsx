@@ -23,9 +23,11 @@ const TABS: { id: Tab; label: string }[] = [
 interface Props {
   drives: Drive[]
   selected: string[]
+  /** Saves the bay the user typed for a drive (Drive Info). */
+  onSetBay?: (guid: string, bay: string | null) => void
 }
 
-export default function WorkspacePanel({ drives, selected }: Props) {
+export default function WorkspacePanel({ drives, selected, onSetBay }: Props) {
   const [tab, setTab]           = useState<Tab>("summary")
   // Shown on the Tasks tab too, so it's visible while Tasks is closed.
   const { unseen } = useJobs()
@@ -66,7 +68,7 @@ export default function WorkspacePanel({ drives, selected }: Props) {
             {tab === "health" && <HealthTab drives={drives} selectedGuids={selected} />}
             {tab === "tasks"  && <TasksTab drives={drives} selected={selected} />}
             {tab === "report" && <ReportTab drives={drives} selectedGuids={selected} />}
-            {tab === "info"   && <InfoTab drives={drives} selectedGuids={selected} />}
+            {tab === "info"   && <InfoTab drives={drives} selectedGuids={selected} onSetBay={onSetBay} />}
           </div>
         </>
       )}

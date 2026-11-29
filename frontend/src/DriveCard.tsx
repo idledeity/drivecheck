@@ -7,6 +7,8 @@ import SignalValue from "./SignalValue"
 import { formatCapacity, formatDuration, formatRelativeTime, formatThroughput, jobResultText } from "./format"
 import AsOf from "./AsOf"
 import SelfTestLights, { SelfTestPopover } from "./SelfTestLights"
+import LocateLight, { LocatePopover } from "./LocateLight"
+import { useLocatePhase } from "./locatePhase"
 import { useSmartRead } from "./smartReadContext"
 import { isStale, useNow } from "./useNow"
 import { JobDetailRows } from "./JobDetails"
@@ -49,6 +51,8 @@ interface Props {
   /** This drive's line color in history charts (its Health > Trends color),
    *  for the trend popovers on its values. */
   trendStyle?: SeriesStyle
+  /** Start or stop blinking this drive's activity light (Locate). */
+  onLocate?: (action: "start" | "stop") => void
 }
 
 // How long the pointer has to sit still over a trigger before the hover
@@ -57,7 +61,7 @@ interface Props {
 // incidental mouse pass-through on the way to somewhere else on the card.
 const HOVER_DELAY_MS = 400
 
-export default function DriveCard({ drive, selected, onSelect, onSelectToggle, onContextMenu, footerSignals, job, queuedJobs, newResults = [], lastTask = [], menuOpen = false, trendStyle = DEFAULT_TREND_STYLE }: Props) {
+export default function DriveCard({ drive, selected, onSelect, onSelectToggle, onContextMenu, footerSignals, job, queuedJobs, newResults = [], lastTask = [], menuOpen = false, trendStyle = DEFAULT_TREND_STYLE, onLocate }: Props) {
   const health  = healthDisplay(drive.health_status)
   const tempHot = drive.signal_flags?.temp === "warn"
   const sigMap  = footerSignals ?? DEFAULT_FOOTER_SIGNALS
@@ -71,6 +75,9 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
   const vitalsStale = isStale(vitalsAt, drive.stale_after_s.vitals, now)
 
   const timing = useJobTiming(job)
+  // Locating: the health bar flashes in step with the drive's activity
+  // light, and the selection dot becomes the Locate light (its popover).
+  const locatePhase = useLocatePhase(drive.locate)
 
   // Each scrollable row (mobile/touch only — see DriveCard.css) gets its own
   // overflow check, so the edge-fade only shows up on a row that's actually
@@ -146,9 +153,10 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
       <div className="dc-pop-trend"><DriveTrendPopover drive={drive} style={trendStyle} metric="health" /></div>
     </>,
     tests: <SelfTestPopover drive={drive} reading={smartReading} />,
+    locate: <LocatePopover drive={drive} onLocate={onLocate} />,
   }[pop.open && !isTrendKey(pop.open) ? pop.open : "task"]
   const trendMetric = pop.open && isTrendKey(pop.open) ? pop.open.slice(TREND.length) as TrendMetric : null
-  const popoverClass = trendMetric || pop.open === "health" ? " dc-popover-chart" : pop.open === "task" ? "" : " dc-popover-wide"
+  const popoverClass = trendMetric || pop.open === "health" ? " dc-popover-chart" : pop.open === "task" || pop.open === "locate" ? "" : " dc-popover-wide"
   // A value with a chart opens its history: the same chart as Health >
   // Trends, for this drive (DriveTrendPopover).
   const trendTrigger = (metric: TrendMetric) => pop.trigger(`${TREND}${metric}`)
@@ -212,7 +220,9 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
     >
       {/* Row 1: name + badge */}
       <div className="dc-r1">
-        <div className="dc-sel-btn" />
+        {drive.locate
+          ? <div className="dc-sel-btn dc-sel-locate" {...pop.trigger("locate")}><LocateLight locate={drive.locate} phase={locatePhase} /></div>
+          : <div className="dc-sel-btn" />}
         <div ref={idFadeRef} className={`dc-r1-id${idFaded ? " dc-edge-fade" : ""}`}>
           {(drive.white_label ?? drive.manufacturer_short) && <span className="dc-mfr">{drive.white_label ?? drive.manufacturer_short}</span>}
           <span className="dc-model">{drive.model ?? drive.device}</span>
@@ -360,7 +370,7 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
 
 // Trend popovers are keyed "trend:<metric>".
 const TREND = "trend:"
-type PopoverKey = "task" | "queued" | "batch" | "last" | "complete" | "health" | "tests" | `${typeof TREND}${TrendMetric}`
+type PopoverKey = "task" | "queued" | "batch" | "last" | "complete" | "health" | "tests" | "locate" | `${typeof TREND}${TrendMetric}`
 const isTrendKey = (key: PopoverKey): key is `${typeof TREND}${TrendMetric}` => key.startsWith(TREND)
 // Without a color from the grid (e.g. in tests): the first series color.
 const DEFAULT_TREND_STYLE = seriesStyle(0)

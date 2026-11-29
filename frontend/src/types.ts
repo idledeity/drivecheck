@@ -361,9 +361,29 @@ export type Drive = {
   is_mounted: boolean
   vitals: DriveVitals
   label: string | null
+  /** The bay the user says the drive is in (free text), null if not entered. */
+  bay: string | null
   locked: boolean
   first_seen: string | null
+  /** Locate (blinking the activity light by reading in bursts), if running
+   *  or recently ended early. */
+  locate: LocateStatus | null
 }
+
+/** backend drives/locate.py status, plus the server's time (`now`) so the
+ *  card's light can blink in step with the drive's whatever the browser's
+ *  clock says. */
+export type LocateStatus =
+  | {
+      active: true; started_at: string; ends_at: string
+      /** Short and long pulses, "SSSLL"; the same for every drive, in step. */
+      pattern: string
+      /** [start, length] seconds into each cycle; cycle k starts at started_at + k * cycle_s. */
+      pulses: [number, number][]
+      cycle_s: number
+      now: string
+    }
+  | { active: false; ended_at: string; error: string; now: string }
 
 export type SortKey =
   | "label" | "manufacturer" | "model" | "capacity"

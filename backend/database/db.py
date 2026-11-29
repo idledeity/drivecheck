@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS drive_records (
     first_seen     TEXT NOT NULL,
     conflict_flag  INTEGER NOT NULL DEFAULT 0,
     label          TEXT,
-    locked         INTEGER NOT NULL DEFAULT 0
+    locked         INTEGER NOT NULL DEFAULT 0,
+    bay            TEXT
 );
 
 -- One row per signal value *change* (see record_signals): a value holds from its
@@ -229,6 +230,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE drive_records ADD COLUMN label TEXT")
     if "locked" not in drive_record_cols:
         conn.execute("ALTER TABLE drive_records ADD COLUMN locked INTEGER NOT NULL DEFAULT 0")
+    if "bay" not in drive_record_cols:
+        conn.execute("ALTER TABLE drive_records ADD COLUMN bay TEXT")
 
     job_cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
     if "reattach_json" not in job_cols:
@@ -361,6 +364,15 @@ def set_drive_label(guid: str, label: str | None) -> None:
     logger.info("setting label for drive %s: %r", guid, label)
     with _connection() as conn:
         conn.execute("UPDATE drive_records SET label = ? WHERE guid = ?", (label, guid))
+
+
+def set_drive_bay(guid: str, bay: str | None) -> None:
+    """Persist the bay the user says a drive is in (their own label, e.g. "3"
+    or "Top row, 4"). Kept by GUID, which follows the serial, so it stays with
+    the drive, not the slot: a moved drive keeps its old bay until re-entered."""
+    logger.info("setting bay for drive %s: %r", guid, bay)
+    with _connection() as conn:
+        conn.execute("UPDATE drive_records SET bay = ? WHERE guid = ?", (bay, guid))
 
 
 def set_drive_locked(guid: str, locked: bool) -> None:

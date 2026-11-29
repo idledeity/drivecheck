@@ -700,3 +700,52 @@ describe('self-test lights', () => {
     expect(pop).toHaveTextContent('power-on hours were reset')
   })
 })
+
+describe('locate', () => {
+  const T0 = Date.parse('2026-11-26T12:00:00Z')
+  const locating = {
+    active: true as const, started_at: new Date(T0).toISOString(), ends_at: new Date(T0 + 60_000).toISOString(),
+    pattern: 'SSL', pulses: [[0, 0.3], [0.7, 0.3], [1.4, 0.9]] as [number, number][], cycle_s: 3.9, now: new Date(T0).toISOString(),
+  }
+
+  it('shows nothing of locate while not locating', () => {
+    const { container } = render(<DriveCard drive={makeDrive()} selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} />)
+    expect(container.querySelector('.dc-sel-locate')).toBeNull()
+    expect(container.querySelector('.loc-led')).toBeNull()
+  })
+
+  it('turns the selection dot into the Locate light, blinking in step; the health bar stays still', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const { container } = render(<DriveCard drive={makeDrive({ locate: locating })} selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} />)
+    act(() => { vi.advanceTimersByTime(10) })
+    expect(container.querySelector('.dc-sel-locate .loc-led')).toHaveClass('loc-on')
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(container.querySelector('.loc-led')).toHaveClass('loc-off')
+    expect(container.querySelector('.drive-card')!.className).not.toMatch(/flash|locate/)
+  })
+
+  it("the light's popover stops it", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const onLocate = vi.fn()
+    const { container } = render(<DriveCard drive={makeDrive({ locate: locating, bay: '6' })} selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} onLocate={onLocate} />)
+    act(() => { vi.advanceTimersByTime(10) })
+    fireEvent.click(container.querySelector('.dc-sel-locate')!)
+    act(() => { vi.advanceTimersByTime(10) })
+    expect(screen.getByText('Bay')).toHaveTextContent('Bay 6')
+    expect(screen.getByText('short, short, long, pause')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(onLocate).toHaveBeenCalledWith('stop')
+  })
+
+  it('an amber light says why locate stopped', () => {
+    const { container } = render(<DriveCard
+      drive={makeDrive({ locate: { active: false, ended_at: new Date().toISOString(), error: 'DD Read Test is running on this drive.', now: new Date().toISOString() } })}
+      selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} onLocate={vi.fn()} />)
+    expect(container.querySelector('.loc-led')).toHaveClass('loc-error')
+    fireEvent.click(container.querySelector('.dc-sel-locate')!)
+    expect(screen.getByText('DD Read Test is running on this drive.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+})

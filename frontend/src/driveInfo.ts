@@ -7,10 +7,13 @@ import { formatBytes } from "./format"
 export type DriveInfoRow = {
   key: string
   label: string
-  value: string | number
+  /** null only on a row the user fills in (Location › Bay, "source": "user"). */
+  value: string | number | null
   format: "text" | "bytes" | "size" | "count"
   /** Set when this row was read at a different time than its group. */
   as_of?: string
+  /** "user": a value the user entered, not one read from the drive or OS. */
+  source?: "user"
 }
 
 export type DriveInfoGroup = {
@@ -49,6 +52,7 @@ export function useDriveInfo(guids: string[]): Loaded {
 
 export function formatInfoValue(row: Pick<DriveInfoRow, "value" | "format">): string {
   const { value, format } = row
+  if (value === null) return "Not set"
   if (typeof value === "string") return value
   switch (format) {
     case "bytes": return `${formatBytes(value)} (${value.toLocaleString()} bytes)`
@@ -58,8 +62,20 @@ export function formatInfoValue(row: Pick<DriveInfoRow, "value" | "format">): st
   }
 }
 
+/** The groups without rows that have no value (a bay the user hasn't
+    entered), and without groups left empty: for the Report, which shows
+    what's known rather than what could be filled in. */
+export function filledInfo(info: DriveInfo): DriveInfo {
+  return {
+    groups: info.groups
+      .map(g => ({ ...g, rows: g.rows.filter(r => r.value !== null) }))
+      .filter(g => g.rows.length > 0),
+  }
+}
+
 /** The groups as plain-text lines, for the downloaded report. */
-export function driveInfoText(info: DriveInfo): string[] {
+export function driveInfoText(fullInfo: DriveInfo): string[] {
+  const info = filledInfo(fullInfo)
   const width = Math.max(0, ...info.groups.flatMap(g => g.rows.map(r => r.label.length))) + 2
   return info.groups.flatMap(group => [
     `${group.title}:`,

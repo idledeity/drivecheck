@@ -958,7 +958,8 @@ ORDER BY captured_at
 - Downsampling for long-range chart queries
 - External probe directory (user probes live in project `drive_collector/probes/` for now)
 - Controller-aware or thermal job scheduling
-- Physical bay mapping / LED illumination
+- Bay locate LEDs / slot detection behind RAID controllers (needs root: a
+  fixed-action sudo helper is designed — see Locate & bays)
 
 ---
 
@@ -1291,8 +1292,64 @@ Groups Identity · Media · Interface · Connection, each with its `as_of`; a ro
 from another source carries its own. Rows a drive doesn't report are left
 out. SCSI drives omit `physical_block_size` when it equals the logical size.
 No NVMe-specific smartctl fields yet (no real output to test against); NVMe
-link rate comes from the PCIe link. Physical bay/slot is out of scope (needs
-vendor tools — storcli/perccli, ssacli, arcconf — or SES/mpt3sas sysfs).
+link rate comes from the PCIe link. A Location group (last) holds the
+user's Bay (see Locate & bays).
+
+### Locate & bays
+
+No root, works on any controller (2026-11-26):
+- **Bay**: the user's own text, `drive_records.bay` by GUID (so it follows
+  the drive), `PATCH /api/drives/<guid> {"bay"}` (trimmed, 64 chars, empty =
+  null), served as `bay` on `/api/drives`. Edited in place in Drive Info ›
+  Location (`BayValue`: pencil, Enter saves, Escape cancels; By drive and
+  Compare), shown in the card's locate popover. The Location group always
+  has the Bay row (value null when unset); the Report and its text drop it
+  then (`filledInfo`).
+- **Detected location** (`drives/connection.py` `bay_facts`, sysfs at serve
+  time): SES enclosure slot (`enclosure_device:*` link), SAS end device
+  `bay_identifier` (mpt3sas, only with a non-zero enclosure id), NVMe PCIe
+  slot, USB port, as extra Location rows. Never controller phy/port
+  numbers as bays: cabling decides (this host's PERC: slot = (phy+4) mod 8).
+  Behind MegaRAID/Smart Array nothing shows (the firmware hides the backplane).
+- **Locate** (`drives/locate.py`, `POST /api/drives/<guid>/locate
+  {"action": "start"|"stop"}`): reads the block device in bursts for 60 s,
+  so its activity light blinks a pattern of short and long pulses (S 0.5 s,
+  L 1.5 s, 0.6 s apart, 2.0 s pause before the repeat; user, 2026-11-29).
+  Tested on this host: SATA (controller-driven LED) is solid during any
+  continuous reads; SAS (NETAPP/HGST, drive-driven LED) blinks at its own
+  rate whatever the read style, so pulses are long enough to read as
+  clusters of blinks.
+  Every drive blinks the same pattern (`PATTERN` SSSLL, 8.9 s cycle), in step
+  (user, 2026-11-29: like hardware locate, which doesn't tell drives apart,
+  and 2-3 drives together make the pattern easier to pick out from other
+  activity; per-drive patterns were tried and dropped): a shared cycle
+  grid, set by the first run while none blinks; later runs join at the next
+  cycle boundary (or the one just past, within 0.25 s, so a multi-drive
+  start from the menu starts together). `started_at` is that cycle start,
+  so it can be up to a cycle ahead (the card's dot waits dim). Throttled (user, 2026-11-27: any activity
+  lights it): 4 KiB O_DIRECT reads at random offsets, back to back but at
+  most one per 2 ms: an HDD's seeks keep it busy without idle gaps at
+  ~400 KB/s. Refused (409) with no block device, when it can't be opened,
+  or while a host-I/O task (Scan, Maintenance) runs; stops itself if one
+  starts. A refusal or early stop stays in its status for 120 s.
+  `/api/drives` `locate`: `{active, started_at, ends_at, pattern, pulses:
+  [[start, length]...], cycle_s, now}`
+  or `{active: false, ended_at, error, now}`; `now` lets the browser blink in
+  step on the server's clock (`locatePhase.ts`).
+- **On the card only while locating** (user, 2026-11-26: no permanent
+  presence): the selection dot becomes the Locate light (cyan when reading,
+  dim between, amber after a refusal/early stop; its popover says why and
+  has Start/Stop). Only the dot blinks (user, 2026-11-29: flashing the
+  health bar was too much for locate; its CSS stays as an unused
+  `bar-flash-on/off` card modifier, for alerts such as Critical health).
+  Started and stopped from the drive
+  context menu ("Locate drive(s)" / "Stop locating").
+- **Not built — sudo helper**: a root-owned fixed-action
+  `/usr/local/sbin/drivecheck-megaraid` (`list`; `locate start|stop <host>
+  <did>`) with its own sudoers line, for MegaRAID slot numbers and real bay
+  LEDs. Never a generic passthrough: the MFI ioctl is the whole controller
+  (delete arrays, erase, raw SCSI, firmware flash). Reference probes:
+  `scripts/probe_megaraid_slots.py`, `scripts/megaraid_locate.py`.
 
 ---
 

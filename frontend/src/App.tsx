@@ -11,7 +11,7 @@ import { useUnseenResults } from "./jobHistory"
 import { JobsContext, type JobsContextValue } from "./jobsContext"
 import ConfirmProvider from "./ConfirmProvider"
 import { SmartReadContext, type SmartReadContextValue } from "./smartReadContext"
-import type { Drive, Job, Settings, SortState } from "./types"
+import type { Drive, Job, LocateStatus, Settings, SortState } from "./types"
 import { driveColorOrder, driveStyles } from "./charts/drivePalette"
 import "./App.css"
 
@@ -335,6 +335,35 @@ export default function App() {
     )
   }
 
+  const handleSetBay = (guid: string, bay: string | null) => {
+    setDrives(prev => prev.map(d => d.guid === guid ? { ...d, bay } : d))
+    fetch(`/api/drives/${guid}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bay }),
+    }).catch(() => setError("Backend unavailable — retrying…"))
+  }
+
+  // Locate: the response carries the drive's new locate status (or, on a
+  // 409, why it couldn't start, which the backend also keeps for the polls).
+  const handleLocate = (guids: string[], action: "start" | "stop") => {
+    guids.forEach(guid =>
+      fetch(`/api/drives/${guid}/locate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      })
+        .then(r => r.json().then((body: { locate?: LocateStatus | null; error?: string }) => {
+          const now = new Date().toISOString()
+          const locate: LocateStatus | null = r.ok
+            ? body.locate ?? null
+            : { active: false, ended_at: now, error: body.error ?? `HTTP ${r.status}`, now }
+          setDrives(prev => prev.map(d => d.guid === guid ? { ...d, locate } : d))
+        }))
+        .catch(() => setError("Backend unavailable — retrying…"))
+    )
+  }
+
   const handleSetLocked = (guids: string[], locked: boolean) => {
     setDrives(prev => prev.map(d => guids.includes(d.guid) ? { ...d, locked } : d))
     guids.forEach(guid =>
@@ -434,6 +463,7 @@ export default function App() {
                 lastTask={lastTaskByDrive.get(d.guid) ?? EMPTY_JOBS}
                 menuOpen={contextMenu !== null}
                 trendStyle={trendStyles[d.guid]}
+                onLocate={action => handleLocate([d.guid], action)}
               />
             ))}
           </div>
@@ -447,6 +477,7 @@ export default function App() {
           onClose={closeContextMenu}
           onSetLocked={handleSetLocked}
           onRename={handleRename}
+          onLocate={handleLocate}
           onRunTask={setRunTaskGuids}
           activeJobs={contextMenu.guids.map(g => activeJobMap.get(g)).filter((j): j is Job => j !== undefined)}
         />
@@ -454,7 +485,7 @@ export default function App() {
       {runTaskGuids && (
         <RunTaskDialog drives={drives} guids={runTaskGuids} onClose={() => setRunTaskGuids(null)} />
       )}
-      <WorkspacePanel drives={drives} selected={selected} />
+      <WorkspacePanel drives={drives} selected={selected} onSetBay={handleSetBay} />
     </div>
     </ConfirmProvider>
     </SmartReadContext.Provider>

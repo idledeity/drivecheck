@@ -7,8 +7,13 @@ drive itself for NVMe) with its name and PCIe link. No drive I/O — these are
 file reads plus one `lspci` per controller, cached — so they're read when
 served rather than collected.
 
-Physical bay/slot is not here: on most RAID controllers it needs the
-vendor's tool (storcli, ssacli, arcconf), a feature of its own.
+bay_facts() reads where the OS itself knows a drive's bay or slot: an SES
+enclosure slot (the kernel's ses driver), a SAS end device's bay identifier
+(mpt2sas/mpt3sas), the PCIe slot an NVMe drive sits in, a USB port. Behind a
+RAID controller (MegaRAID/PERC, Smart Array) the firmware hides the
+backplane, so nothing shows here; that needs the vendor's interface as root.
+Controller phy/port numbers are deliberately not offered as bays: cabling
+decides which port reaches which bay.
 """
 
 import functools
@@ -26,6 +31,10 @@ _PCI_ADDRESS = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$")
 _HCTL = re.compile(r"^\d+:\d+:\d+:\d+$")
 _SCSI_HOST = re.compile(r"^host\d+$")
 _ATA_PORT = re.compile(r"^ata\d+$")
+_SAS_END_DEVICE = re.compile(r"^end_device-[\d:]+$")
+_USB_PORT = re.compile(r"^\d+-\d+(\.\d+)*$")
+_ENCLOSURE_LINK = "enclosure_device:"
+_NO_ENCLOSURE_ID = re.compile(r"^(0x)?0*$")
 
 
 def connection_facts(block_device: str | None, sysfs: Path = SYSFS) -> dict:
@@ -65,6 +74,76 @@ def connection_facts(block_device: str | None, sysfs: Path = SYSFS) -> dict:
         facts["pci_max_link_speed"] = _read(pci_dir / "max_link_speed")
         facts["pci_max_link_width"] = _read(pci_dir / "max_link_width")
     return {k: v for k, v in facts.items() if v not in (None, "")}
+
+
+def bay_facts(block_device: str | None, sysfs: Path = SYSFS) -> dict:
+    """Where sysfs says `block_device` sits, from whichever sources exist;
+    {} when none do. Keys:
+      enclosure_slot_name   the SES element's name, e.g. "SLOT 01" ("3" when the
+                            enclosure gives no descriptor text: its index)
+      enclosure_slot        the slot number the enclosure reports for it
+      enclosure_id          the enclosure's logical id (e.g. "0x500605b0...")
+      enclosure_vendor / enclosure_model   the enclosure (SES device)
+      enclosure_locate      True if the slot has a locate control (root-only)
+      sas_bay / sas_enclosure_id   a SAS end device's bay_identifier and
+                            enclosure_identifier (mpt3sas), when in an enclosure
+      pcie_slot             the PCIe slot name an NVMe drive's function is in
+      usb_port              the USB port path, e.g. "2-1.3"
+    """
+    if not block_device:
+        return {}
+    try:
+        device_dir = (sysfs / "block" / block_device / "device").resolve(strict=True)
+    except OSError:
+        return {}
+    parts = device_dir.parts
+    facts: dict = {}
+
+    # SES: the kernel links the drive's SCSI device to its enclosure element.
+    links = sorted(device_dir.glob(_ENCLOSURE_LINK + "*"))
+    if links:
+        link = links[0]
+        component = link.resolve()
+        enclosure = component.parent
+        facts["enclosure_slot_name"] = link.name[len(_ENCLOSURE_LINK):]
+        facts["enclosure_slot"] = _read(component / "slot")
+        facts["enclosure_id"] = _read(enclosure / "id")
+        facts["enclosure_vendor"] = _read(enclosure / "device" / "vendor")
+        facts["enclosure_model"] = _read(enclosure / "device" / "model")
+        facts["enclosure_locate"] = (component / "locate").exists()
+
+    end_device = next((p for p in reversed(parts) if _SAS_END_DEVICE.match(p)), None)
+    if end_device:
+        sas_dir = sysfs / "class" / "sas_device" / end_device
+        enclosure_id = _read(sas_dir / "enclosure_identifier")
+        # Outside an enclosure the driver reports id 0 (bay 0 then means nothing).
+        if enclosure_id and not _NO_ENCLOSURE_ID.match(enclosure_id):
+            facts["sas_bay"] = _read(sas_dir / "bay_identifier")
+            facts["sas_enclosure_id"] = enclosure_id
+
+    pci = next((p for p in reversed(parts) if _PCI_ADDRESS.match(p)), None)
+    if pci and _link_name(sysfs / "bus" / "pci" / "devices" / pci / "driver") == "nvme":
+        facts["pcie_slot"] = _pci_slot(pci, sysfs)
+
+    usb_port = next((p for p in reversed(parts) if _USB_PORT.match(p)), None)
+    if usb_port:
+        facts["usb_port"] = usb_port
+    return {k: v for k, v in facts.items() if v not in (None, "")}
+
+
+def _pci_slot(pci_address: str, sysfs: Path) -> str | None:
+    """The name of the physical PCIe slot holding `pci_address` (e.g.
+    "0000:03:00.0"), from /sys/bus/pci/slots/<name>/address ("0000:03:00",
+    no function), or None when the platform doesn't describe its slots."""
+    device = pci_address.rsplit(".", 1)[0]
+    try:
+        slots = sorted((sysfs / "bus" / "pci" / "slots").iterdir())
+    except OSError:
+        return None
+    for slot in slots:
+        if _read(slot / "address") == device:
+            return slot.name
+    return None
 
 
 def _read(path: Path) -> str | None:

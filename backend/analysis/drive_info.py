@@ -9,6 +9,11 @@ Built when served from stored facts, never stored itself:
     only it has: SAS manufacture date, SAS negotiated link rate and the
     controller phy a SAS drive is attached to
   - connection: drives.connection facts (sysfs, lspci), read now
+  - bay: the bay the user entered (drive_records), and bay_facts: where
+    sysfs says the drive sits (drives.connection.bay_facts), read now
+
+The Location group is always there, its "bay" row too (value null when the
+user hasn't entered one): the Info tab edits it in place.
 
 Rows are grouped by section; each group carries the time its values were
 read (as_of), and a row from a different source carries its own.
@@ -38,6 +43,8 @@ def build_drive_info(
     white_label: str | None,
     block_device: str | None,
     descriptors: list[tuple[str, str]],
+    bay: str | None = None,
+    bay_facts: dict | None = None,
 ) -> dict:
     """{"groups": [{"id", "title", "as_of", "rows": [{"key", "label", "value", "format", "as_of"?}]}]}"""
     if not info and full:
@@ -108,13 +115,38 @@ def build_drive_info(
         _row("controller_phy", "Controller phy", ", ".join(attached_phys) or None, as_of=full_at),
     ]
 
+    location = [{"key": "bay", "label": "Bay", "value": bay, "format": "text", "source": "user"},
+                *_detected_bay_rows(bay_facts or {})]
+
     groups = [
         _group("identity", "Identity", info_at, identity),
         _group("media", "Media", info_at, media),
         _group("interface", "Interface", info_at, interface),
         _group("connection", "Connection", connection_at, connection_rows),
+        _group("location", "Location", connection_at, location),
     ]
     return {"groups": [g for g in groups if g["rows"]]}
+
+
+def _detected_bay_rows(facts: dict) -> list[dict | None]:
+    """Where the OS says the drive sits (bay_facts), each source its own row."""
+    slot_name, slot = facts.get("enclosure_slot_name"), facts.get("enclosure_slot")
+    # The element name often already says the number ("SLOT 01"); a bare
+    # index name ("3") does too.
+    if slot_name and slot and not re.search(rf"(^|\D)0*{re.escape(slot)}$", slot_name):
+        slot_name = f"{slot_name} (slot {slot})"
+    enclosure = " ".join(v for v in (facts.get("enclosure_vendor"), facts.get("enclosure_model")) if v)
+    if facts.get("enclosure_id"):
+        enclosure = f"{enclosure} · {facts['enclosure_id']}" if enclosure else facts["enclosure_id"]
+    sas_bay = facts.get("sas_bay")
+    return [
+        _row("enclosure_slot", "Enclosure slot", slot_name or (f"Slot {slot}" if slot else None)),
+        _row("enclosure", "Enclosure", enclosure or None),
+        _row("sas_bay", "SAS enclosure bay",
+             f"Bay {sas_bay} · enclosure {facts['sas_enclosure_id']}" if sas_bay else None),
+        _row("pcie_slot", "PCIe slot", facts.get("pcie_slot")),
+        _row("usb_port", "USB port", facts.get("usb_port")),
+    ]
 
 
 def _row(key: str, label: str, value, fmt: str = "text", as_of: str | None = None) -> dict | None:

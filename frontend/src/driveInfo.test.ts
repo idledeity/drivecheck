@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { driveInfoText, formatInfoValue, unionLayout } from './driveInfo'
+import { driveInfoText, filledInfo, formatInfoValue, unionLayout } from './driveInfo'
 import type { DriveInfo } from './driveInfo'
 
 const row = (key: string, value: string | number = key, format: 'text' | 'bytes' | 'size' | 'count' = 'text') =>
@@ -44,5 +44,17 @@ describe('driveInfoText', () => {
       '  Logical sector size: 512 bytes',
       '',
     ])
+  })
+})
+
+describe('filledInfo', () => {
+  it('leaves out an unset bay, and the group it empties', () => {
+    const info = { groups: [
+      { id: 'identity', title: 'Identity', as_of: null, rows: [{ key: 'serial', label: 'Serial number', value: 'S1', format: 'text' as const }] },
+      { id: 'location', title: 'Location', as_of: null, rows: [{ key: 'bay', label: 'Bay', value: null, format: 'text' as const, source: 'user' as const }] },
+    ] }
+    expect(filledInfo(info).groups.map(g => g.id)).toEqual(['identity'])
+    expect(driveInfoText(info).join('\n')).not.toContain('Location')
+    expect(formatInfoValue({ value: null, format: 'text' })).toBe('Not set')
   })
 })

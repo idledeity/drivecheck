@@ -149,3 +149,32 @@
 }
 
 .info-missing { color: var(--t5); }
+
+/* Location › Bay: the user's own entry, edited in place. */
+.info-bay {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.info-bay-btn { padding: 2px; }
+.info-bay-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.info-bay-input {
+  width: 150px;
+  max-width: 100%;
+  font: inherit;
+  font-size: 12px;
+  color: var(--t1);
+  background: var(--bi);
+  border: 1px solid var(--bd2);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.info-bay-input:focus { outline: none; border-color: var(--cy); }
+.info-bay-cancel { padding: 2px 4px; font-size: 11px; }

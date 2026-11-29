@@ -16,6 +16,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
   const cancelJob = vi.fn()
   const onClose = vi.fn()
   const onRunTask = vi.fn()
+  const onLocate = vi.fn()
   render(
     <JobsContext.Provider value={{ jobs: [], unseen: [], lastTasks: new Map(), cancelJob, moveJob: vi.fn(), cancelBatch: vi.fn(), moveBatch: vi.fn(), runOperation: vi.fn(), runRecipe: vi.fn(), markJobsSeen: vi.fn() }}>
       <SmartReadContext.Provider value={{ reading, readSmart }}>
@@ -26,6 +27,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
           drives={drives}
           onClose={onClose}
           onSetLocked={vi.fn()}
+          onLocate={onLocate}
           onRunTask={onRunTask}
           activeJobs={activeJobs}
         />
@@ -33,7 +35,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
       </SmartReadContext.Provider>
     </JobsContext.Provider>,
   )
-  return { cancelJob, onClose, onRunTask, readSmart }
+  return { cancelJob, onClose, onRunTask, readSmart, onLocate }
 }
 
 describe('tasks group', () => {
@@ -177,5 +179,21 @@ describe('closing', () => {
     expect(onClose).not.toHaveBeenCalled()
     fireEvent.scroll(window)
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('locate', () => {
+  it('starts locating the menu\'s drives', () => {
+    const { onLocate, onClose } = renderMenu([], ['guid-1', 'guid-2'])
+    fireEvent.click(screen.getByRole('button', { name: 'Locate drives' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(onLocate).toHaveBeenCalledWith(['guid-1', 'guid-2'], 'start')
+  })
+
+  it('stops when one of them is locating', () => {
+    const locate = { active: true as const, started_at: '2026-11-26T12:00:00+00:00', ends_at: '2026-11-26T12:01:00+00:00', pattern: 'SSL', pulses: [[0, 0.3], [0.7, 0.3], [1.4, 0.9]] as [number, number][], cycle_s: 3.9, now: '2026-11-26T12:00:00+00:00' }
+    const { onLocate } = renderMenu([], ['guid-1'], [makeDrive({ guid: 'guid-1', locate })])
+    fireEvent.click(screen.getByRole('button', { name: 'Stop locating' }))
+    expect(onLocate).toHaveBeenCalledWith(['guid-1'], 'stop')
   })
 })

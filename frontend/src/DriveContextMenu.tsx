@@ -17,6 +17,8 @@ interface Props {
   onClose: () => void
   onSetLocked: (guids: string[], locked: boolean) => void
   onRename?: (guids: string[], label: string | null) => void
+  /** Start or stop blinking these drives' activity lights (Locate). */
+  onLocate?: (guids: string[], action: "start" | "stop") => void
   /** Opens the Run Task form for these drives; the menu closes first. */
   onRunTask?: (guids: string[]) => void
   /** The running (or next queued) job on each of the menu's drives that has one. */
@@ -29,7 +31,7 @@ const MENU_H = 180
 // How long a copy item says "Copied" before the menu closes itself.
 const COPIED_MS = 600
 
-export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLocked, onRename, onRunTask, activeJobs = [] }: Props) {
+export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLocked, onRename, onLocate, onRunTask, activeJobs = [] }: Props) {
   const { cancelJob } = useJobs()
   const confirm = useConfirm()
   const { reading, readSmart } = useSmartRead()
@@ -118,6 +120,14 @@ export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLoc
     void readSmart(toRead)
   }
 
+  // Stops when any of them is blinking, else starts them all.
+  const anyLocating = selectedDrives.some(d => d.locate?.active)
+  const handleLocate = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    onClose()
+    onLocate?.(guids, anyLocating ? "stop" : "start")
+  }
+
   // Says whether it worked in place of the item's text, then closes.
   const handleCopy = (field: DriveCopyField, text: string) => async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -197,6 +207,12 @@ export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLoc
           <button className="dc-ctx-item" onClick={handleReadSmart} disabled={toRead.length === 0} title={READ_SMART_TITLE}>
             {toRead.length === 0 ? "Reading SMART…" : "Read SMART now"}
           </button>
+          {onLocate && (
+            <button className="dc-ctx-item" onClick={handleLocate}
+              title={anyLocating ? undefined : "Blink the activity light for a minute in a short/long pattern, by reading the drive in bursts"}>
+              {anyLocating ? "Stop locating" : `Locate drive${guids.length > 1 ? "s" : ""}`}
+            </button>
+          )}
           <button className="dc-ctx-item" onClick={handleRenameClick}>
             Rename drive{guids.length > 1 ? "s" : ""}
           </button>
