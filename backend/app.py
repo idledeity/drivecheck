@@ -37,6 +37,8 @@ from analysis.drive_info import build_drive_info
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
 from database import db
+from notifications import Dispatcher, Severity
+from notifications import history as notify_history
 from settings import user_settings
 
 cfg.register("server.host",
@@ -79,6 +81,8 @@ job_registry = JobRegistry.from_config(
     is_locked=collector.is_drive_locked,
 )
 locator = Locator()
+# Channels come with step 3 of notifications; until then events are only logged.
+notifier = Dispatcher(channels=lambda: [])
 
 app = Flask(__name__)
 # Generous for a single probe file plus multipart overhead — no other
@@ -639,6 +643,42 @@ def job_history():
     return jsonify([_history_row_to_dict(r, batches) for r in rows])
 
 
+@app.route("/api/notifications")
+def list_notifications():
+    """The notification log, newest first, with each one's deliveries, plus
+    unread counts per severity. Optional: limit (default 50, at most 500),
+    before (an id: older ones, for paging), guid (one drive), min_severity."""
+    try:
+        limit = int(request.args.get("limit", 50))
+        before = request.args.get("before")
+        before = int(before) if before is not None else None
+    except ValueError:
+        return jsonify({"error": "'limit' and 'before' must be whole numbers"}), 400
+    min_severity = request.args.get("min_severity")
+    try:
+        min_severity = Severity.parse(min_severity) if min_severity is not None else None
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    items = notify_history.list_notifications(
+        limit=max(1, min(limit, 500)), before_id=before,
+        drive_guid=request.args.get("guid"), min_severity=min_severity,
+    )
+    return jsonify({
+        "notifications": [notify_history.to_dict(n) for n in items],
+        "unacked": db.count_unacked_notifications(),
+    })
+
+
+@app.route("/api/notifications/ack", methods=["POST"])
+def ack_notifications():
+    """Mark notifications read: body {"ids": [...]}, or no ids for every unread one."""
+    body = request.get_json(silent=True) or {}
+    ids = body.get("ids")
+    if ids is not None and not (isinstance(ids, list) and all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
+        return jsonify({"error": "'ids' must be a list of notification ids"}), 400
+    return jsonify({"acked": db.ack_notifications(clock.now_iso(), ids)})
+
+
 @app.route("/api/jobs/latest")
 def latest_tasks():
     """Each drive's last finished task, keyed by drive guid: a list holding
@@ -1124,11 +1164,13 @@ if __name__ == "__main__":
 
     user_settings.init()
     db.init()
+    notifier.start()
     collector.start()
     collector.wait_for_scan()
     job_registry.recover()
     atexit.register(collector.stop)
     atexit.register(job_registry.shutdown)
+    atexit.register(notifier.stop)
 
     host = cfg.get("server.host")
     port = args.port if args.port is not None else cfg.get("server.port")

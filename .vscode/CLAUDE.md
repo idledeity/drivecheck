@@ -773,6 +773,33 @@ sanity test]`). API: `/api/drives` `self_test_coverage` (`latest`,
 the log listed no tests at all, old or new, rather than just no new entry.
 NVMe self-test logs aren't parsed yet (no real output to test against).
 
+### Notifications
+`backend/notifications/`. No third-party services needed: channels are
+standard-library only (log, script, email via sendmail or SMTP, webhook with
+ntfy / Gotify presets — channels and event sources are still being built).
+- `model.py`: `Event` (kind, `Severity`, title, body, drive, `key`, facts,
+  `resolves`) → stored as a `Notification`. Severities, syslog-ordered:
+  info (cleared, drive appeared) < notice (task / batch finished) < warning
+  < critical. New channels default to warning and above.
+- `state.observe(key, value)`: sources report a watched condition's value
+  on every read; `notify_state` keeps the last one, so a change is reported
+  once, also across restarts. A key's first value is a silent baseline
+  (new drive, first start with notifications) — never an event.
+- `Dispatcher.emit(event)` stores the row in `notifications` (the log the
+  UI shows, kept whatever channels do) plus a `pending`
+  `notification_deliveries` row per channel whose filter (`Channel.accepts`:
+  minimum severity + optional kinds) takes it, and returns at once. One
+  worker thread (`notify-dispatch`) sends; a failure retries after 30 s /
+  2 min / 10 min, then `failed` with its last error. Pending deliveries
+  resume after a restart. `app.notifier`, started after `db.init()`.
+- A later event with the same `key` closes earlier rows (`resolved_at`), so
+  a key's newest row is its condition; `open` = keyed, not `resolves`, not
+  closed. Keyless events are one-offs, never open.
+- Pruned with the history window, except a key's open row.
+- API: `GET /api/notifications` (`limit`, `before` id, `guid`,
+  `min_severity`; returns `notifications` + `unacked` per severity),
+  `POST /api/notifications/ack` (`{"ids": [...]}`, or none for all).
+
 ### History retention
 Configurable window (`collector.keep_history_days`, default 90). Once per day
 (`_PRUNE_INTERVAL` in `collector.py`), the collector deletes rows older than the
@@ -946,7 +973,6 @@ ORDER BY captured_at
 ## Explicitly Deferred (Do Not Add in v1)
 
 - Historical trend chart UI (storage schema supports it; charts deferred)
-- Email / push notifications
 - Celery / Redis job queue
 - Multi-user auth / roles
 - NVMe-specific tool support (architecture accommodates it via probe system)

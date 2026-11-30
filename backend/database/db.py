@@ -192,6 +192,50 @@ CREATE TABLE IF NOT EXISTS drive_self_tests (
     last_seen_at      TEXT NOT NULL,     -- the latest full read whose log listed it
     PRIMARY KEY (drive_guid, protocol, type_code, power_on_hours, result_code)
 ) WITHOUT ROWID;
+
+-- One row per notification event (notifications.model.Event): the record of
+-- what was said, when, about which drive — whatever channels it went to.
+-- key names the condition it's about (e.g. "health_band:<guid>"); a later
+-- event with the same key closes this one (resolved_at), so a key's open
+-- condition is its newest row. Keyless events (a task finished) are one-offs.
+CREATE TABLE IF NOT EXISTS notifications (
+    id          INTEGER PRIMARY KEY,
+    created_at  TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    severity    TEXT NOT NULL,     -- "info" | "notice" | "warning" | "critical"
+    drive_guid  TEXT,
+    key         TEXT,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    facts_json  TEXT NOT NULL,     -- the values behind the message
+    resolves    INTEGER NOT NULL,  -- 1: the event says its key's condition cleared
+    resolved_at TEXT,              -- when a later event with the same key closed it
+    acked_at    TEXT               -- when someone marked it read in the UI
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications (created_at);
+CREATE INDEX IF NOT EXISTS idx_notifications_key ON notifications (key) WHERE key IS NOT NULL;
+
+-- One row per (notification, channel) it was sent to. "pending" rows are
+-- (re)tried by the dispatcher, also after a restart.
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    notification_id INTEGER NOT NULL,
+    channel_id      TEXT NOT NULL,
+    status          TEXT NOT NULL,      -- "pending" | "sent" | "failed"
+    attempts        INTEGER NOT NULL,
+    error           TEXT,               -- the last attempt's error, if it failed
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (notification_id, channel_id)
+) WITHOUT ROWID;
+
+-- The last value seen for each watched condition (notifications.state), so
+-- a change is noticed once, also across restarts. No row = never seen: the
+-- first value is a silent baseline. Never pruned (one row per condition).
+CREATE TABLE IF NOT EXISTS notify_state (
+    key        TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+) WITHOUT ROWID;
 """
 
 
@@ -280,6 +324,7 @@ _TIME_COLUMNS = {
     "jobs": ["created_at", "started_at", "finished_at"],
     "batches": ["created_at"],
     "drive_self_tests": ["first_seen_at", "last_seen_at"],
+    # notifications, notification_deliveries, notify_state: written UTC from the start.
 }
 
 # A naive local "YYYY-MM-DDTHH:MM:SS[.ffffff]" column value as UTC with an
@@ -932,6 +977,16 @@ def prune_history(
                 args.append(cutoff)
             deleted = conn.execute(sql, args).rowcount
             logger.debug("pruned %d row(s) from %s", deleted, table)
+        # Notifications follow the history window too, except a key's newest
+        # row while it's still open: that condition is still current.
+        deleted = conn.execute(
+            "DELETE FROM notifications WHERE created_at < ?"
+            " AND NOT (key IS NOT NULL AND resolved_at IS NULL AND resolves = 0)",
+            (cutoff_iso,),
+        ).rowcount
+        conn.execute("DELETE FROM notification_deliveries"
+                     " WHERE notification_id NOT IN (SELECT id FROM notifications)")
+        logger.debug("pruned %d row(s) from notifications", deleted)
 
 
 def get_last_pruned_at() -> str | None:
@@ -1148,3 +1203,133 @@ def get_job_smart(job_id: str) -> tuple[dict | None, dict | None] | None:
     if row is None:
         return None
     return tuple(json.loads(v) if v else None for v in row)
+
+
+# ---------------------------------------------------------------------------
+# Notifications (see notifications/)
+# ---------------------------------------------------------------------------
+
+def record_notification(event, created_at: str, channel_ids: list[str]) -> int:
+    """Store an event as a notification row, with a pending delivery for each
+    channel in channel_ids, and close the earlier rows of its key. Returns its id."""
+    with _connection() as conn:
+        notification_id = conn.execute(
+            "INSERT INTO notifications (created_at, kind, severity, drive_guid, key, title, body,"
+            " facts_json, resolves) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (created_at, event.kind, event.severity.label, event.drive_guid, event.key,
+             event.title, event.body, json.dumps(event.facts), int(event.resolves)),
+        ).lastrowid
+        if event.key is not None:
+            conn.execute(
+                "UPDATE notifications SET resolved_at = ?"
+                " WHERE key = ? AND id < ? AND resolved_at IS NULL",
+                (created_at, event.key, notification_id),
+            )
+        conn.executemany(
+            "INSERT INTO notification_deliveries (notification_id, channel_id, status, attempts, updated_at)"
+            " VALUES (?, ?, 'pending', 0, ?)",
+            [(notification_id, c, created_at) for c in channel_ids],
+        )
+    return notification_id
+
+
+def get_notifications(
+    limit: int = 50,
+    before_id: int | None = None,
+    drive_guid: str | None = None,
+    severities: list[str] | None = None,
+    ids: list[int] | None = None,
+) -> list[sqlite3.Row]:
+    """Notification rows, newest first."""
+    where, args = [], []
+    if before_id is not None:
+        where.append("id < ?")
+        args.append(before_id)
+    if drive_guid is not None:
+        where.append("drive_guid = ?")
+        args.append(drive_guid)
+    if severities is not None:
+        where.append(f"severity IN ({_in(severities)})")
+        args.extend(severities)
+    if ids is not None:
+        where.append(f"id IN ({_in(ids)})")
+        args.extend(ids)
+    sql = "SELECT * FROM notifications"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    with _connection() as conn:
+        conn.row_factory = sqlite3.Row
+        return conn.execute(sql + " ORDER BY id DESC LIMIT ?", [*args, limit]).fetchall()
+
+
+def get_notification_deliveries(notification_ids: list[int]) -> dict[int, list[sqlite3.Row]]:
+    """Each notification's delivery rows, by notification id."""
+    out: dict[int, list[sqlite3.Row]] = {i: [] for i in notification_ids}
+    if not notification_ids:
+        return out
+    with _connection() as conn:
+        conn.row_factory = sqlite3.Row
+        for row in conn.execute(
+            f"SELECT * FROM notification_deliveries WHERE notification_id IN ({_in(notification_ids)})"
+            " ORDER BY channel_id",
+            notification_ids,
+        ):
+            out[row["notification_id"]].append(row)
+    return out
+
+
+def get_pending_deliveries() -> list[tuple[int, str, int]]:
+    """(notification_id, channel_id, attempts) of every delivery still to be made."""
+    with _connection() as conn:
+        return conn.execute(
+            "SELECT notification_id, channel_id, attempts FROM notification_deliveries"
+            " WHERE status = 'pending' ORDER BY notification_id"
+        ).fetchall()
+
+
+def update_delivery(notification_id: int, channel_id: str, status: str, attempts: int,
+                    error: str | None, updated_at: str) -> None:
+    """Record a delivery attempt's outcome."""
+    with _connection() as conn:
+        conn.execute(
+            "UPDATE notification_deliveries SET status = ?, attempts = ?, error = ?, updated_at = ?"
+            " WHERE notification_id = ? AND channel_id = ?",
+            (status, attempts, error, updated_at, notification_id, channel_id),
+        )
+
+
+def count_unacked_notifications() -> dict[str, int]:
+    """Unread notifications per severity."""
+    with _connection() as conn:
+        return dict(conn.execute(
+            "SELECT severity, COUNT(*) FROM notifications WHERE acked_at IS NULL GROUP BY severity"
+        ).fetchall())
+
+
+def ack_notifications(acked_at: str, ids: list[int] | None = None) -> int:
+    """Mark notifications read: those in ids, or every unread one. Returns how many changed."""
+    sql, args = "UPDATE notifications SET acked_at = ? WHERE acked_at IS NULL", [acked_at]
+    if ids is not None:
+        if not ids:
+            return 0
+        sql += f" AND id IN ({_in(ids)})"
+        args.extend(ids)
+    with _connection() as conn:
+        return conn.execute(sql, args).rowcount
+
+
+def get_notify_state(key: str) -> str | None:
+    """A watched condition's last value as stored JSON, or None if never seen."""
+    with _connection() as conn:
+        row = conn.execute("SELECT value_json FROM notify_state WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_notify_state(key: str, value_json: str, updated_at: str) -> None:
+    """Store a watched condition's latest value."""
+    with _connection() as conn:
+        conn.execute(
+            "INSERT INTO notify_state (key, value_json, updated_at) VALUES (?, ?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+            (key, value_json, updated_at),
+        )
