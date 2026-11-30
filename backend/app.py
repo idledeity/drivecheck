@@ -588,7 +588,13 @@ def list_operations():
 def list_jobs():
     jobs = job_registry.list_jobs()
     batches = _batches_for(j.batch_id for j in jobs)
-    return jsonify([_job_to_dict(j, batches) for j in jobs])
+    # The registry holds only this session's jobs: after a restart an
+    # unfinished batch's steps that ended before it are stored rows only.
+    # Add them, so the batch reads the same as before the restart.
+    loaded = {j.id for j in jobs}
+    active_batches = sorted({j.batch_id for j in jobs if j.batch_id and j.status in (JobStatus.QUEUED, JobStatus.RUNNING)})
+    earlier = [r for bid in active_batches for r in db.get_batch_jobs(bid) if r["id"] not in loaded]
+    return jsonify([_job_to_dict(j, batches) for j in jobs] + [_history_row_to_dict(r, batches) for r in earlier])
 
 
 def _history_row_to_dict(row, batches: dict):
