@@ -3,6 +3,7 @@ import type { Drive, Job } from "./types"
 import { FINISHED_STATUSES, mergeHistory } from "./jobHistory"
 import { groupTasks, type TaskItem } from "./taskItems"
 import { TaskRow } from "./BatchRow"
+import { useCountdown } from "./useJobTiming"
 import { DriveChipHeader } from "./DriveChip"
 import { Control, Segmented } from "./Controls"
 import { formatDuration, toServerIso } from "./format"
@@ -74,6 +75,7 @@ export default function ActivityTab({ drives, selectedGuids, jobs, onCancel, onM
   const nextToFinish = running
     .filter(j => j.progress.eta_seconds !== null)
     .sort((a, b) => (a.progress.eta_seconds ?? 0) - (b.progress.eta_seconds ?? 0))[0]
+  const nextLeft = useCountdown(nextToFinish?.progress.eta_seconds ?? null, nextToFinish?.progress.received_at)
 
   return (
     <div className="activity-tab">
@@ -84,7 +86,7 @@ export default function ActivityTab({ drives, selectedGuids, jobs, onCancel, onM
           <Stat label="Queued" value={String(queued.length)}
             sub={waitingForSlot ? `${waitingForSlot} drive${waitingForSlot === 1 ? "" : "s"} waiting for a slot` : queued.length ? "run in the order shown" : "nothing waiting"} />
           {nextToFinish && (
-            <Stat label="Next to finish" value={`~${formatDuration(nextToFinish.progress.eta_seconds ?? 0)}`}
+            <Stat label="Next to finish" value={`~${formatDuration(nextLeft ?? 0)}`}
               sub={`${nextToFinish.operation_name} · ${driveName(drives, nextToFinish.drive_guid)}`} />
           )}
         </div>

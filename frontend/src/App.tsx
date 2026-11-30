@@ -115,7 +115,10 @@ export default function App() {
       .then(r => {
         if (r.status === 401) { auth.expire(); return }
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        return r.json().then(setJobs)
+        return r.json().then((polled: Job[]) => {
+          const at = Date.now()
+          setJobs(polled.map(j => ({ ...j, progress: { ...j.progress, received_at: at } })))
+        })
       })
       .catch(() => {})
 

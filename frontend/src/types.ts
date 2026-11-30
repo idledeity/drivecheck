@@ -175,6 +175,10 @@ export type OperationProgress = {
   percent: number | null
   message: string | null
   eta_seconds: number | null
+  // Client-side: when the poll carrying this progress arrived (ms), so an
+  // estimate can count down from then (useJobTiming). Absent on jobs that
+  // didn't come from the /api/jobs poll.
+  received_at?: number
 }
 
 // One job setting (param), labelled like the Run Task form. label is null if
