@@ -21,7 +21,8 @@ from system_utils import auth, clock, origin_guard, tls
 from drives.collector.drive_collector import Collector
 from drives.collector import probe_registry
 from operations import job_logs
-from operations.operation import ParamError
+from operations.estimate import DriveFacts, PastRun
+from operations.operation import ParamError, validate_params
 from operations.operation_registry import OPERATIONS, discover as discover_operations
 from recipes.recipe import Check, RecipeError
 from recipes.recipe_registry import RECIPES, discover as discover_recipes
@@ -584,6 +585,68 @@ def list_operations():
     return jsonify(result)
 
 
+# Completed runs of a drive an estimate looks back over (newest first).
+_ESTIMATE_HISTORY_LIMIT = 200
+
+
+def _drive_facts(guid: str) -> DriveFacts:
+    """What operations estimate their time from, for one drive (see
+    operations.estimate): its latest smartctl report and its completed runs."""
+    row = db.get_latest_raw_snapshot(guid)
+    smartctl = None
+    if row is not None:
+        try:
+            smartctl = json.loads(row["raw_json"]).get("smartctl")
+        except (ValueError, AttributeError):
+            pass
+    runs = []
+    for job in db.get_job_history(guid, _ESTIMATE_HISTORY_LIMIT, statuses=[JobStatus.COMPLETED.value]):
+        op_cls = OPERATIONS.get(job["operation"])
+        result = _json_or_none(job["result_json"])
+        if op_cls is None or not isinstance(result, dict) or not job["started_at"] or not job["finished_at"]:
+            continue
+        seconds = (clock.parse(job["finished_at"]) - clock.parse(job["started_at"])).total_seconds()
+        runs.append(PastRun(op_cls, json.loads(job["params_json"]), result, seconds))
+    return DriveFacts(smartctl, runs)
+
+
+def _estimate(op_cls, context, params: dict, facts: DriveFacts) -> dict | None:
+    """An operation's estimate as the API gives it, or None. An estimate that
+    fails is logged and left out: it must never stop a task being offered."""
+    try:
+        estimate = op_cls.estimate(context, params, facts)
+    except Exception:
+        logger.exception("estimating %s on %s failed", op_cls.name, context.guid)
+        return None
+    return estimate.to_dict() if estimate else None
+
+
+@app.route("/api/operations/estimate", methods=["POST"])
+def estimate_operation():
+    """How long an operation should take on each drive, with these params.
+    Body: guids, operation, params. Each drive's estimate is null when there
+    is nothing to work it out from."""
+    body = request.get_json() or {}
+    guids, key, params = body.get("guids"), body.get("operation"), body.get("params", {})
+    if not guids or not key:
+        return jsonify({"error": "missing 'guids' or 'operation'"}), 400
+    if not isinstance(params, dict):
+        return jsonify({"error": "'params' must be an object"}), 400
+    op_cls = OPERATIONS.get(key)
+    if op_cls is None:
+        return jsonify({"error": "unknown operation"}), 404
+    try:
+        merged = validate_params(op_cls.params, params)
+    except ParamError as e:
+        return jsonify({"error": f"invalid parameter '{e.field}': {e.message}", "field": e.field}), 400
+    drives = []
+    for guid in guids:
+        context = collector.get_drive_context(guid)
+        estimate = None if context is None else _estimate(op_cls, context, merged, _drive_facts(guid))
+        drives.append({"guid": guid, "estimate": estimate})
+    return jsonify({"drives": drives})
+
+
 @app.route("/api/jobs", methods=["GET"])
 def list_jobs():
     jobs = job_registry.list_jobs()
@@ -963,27 +1026,43 @@ def preview_batches():
         "recipe": _recipe_to_dict(recipe_key, recipe_cls),
         "params": merged_params,
         "stop_on_failure": recipe_cls.stop_on_failure if stop_on_failure is None else stop_on_failure,
-        "drives": [
-            {
-                "guid": plan.guid,
-                "excluded": plan.excluded,
-                # Starting a destructive recipe is refused (423) while any of its drives is locked.
-                "locked": recipe_cls.destructive and collector.is_drive_locked(plan.guid),
-                "steps": None if plan.steps is None else [
-                    {
-                        "operation": p.step.operation,
-                        "operation_name": p.operation.name,
-                        "destructive": p.operation.destructive,
-                        "supported": p.supported,
-                        "settings": _job_settings(p.step.operation, p.params),
-                        "check": _step_check(p.step.check.to_dict() if p.step.check else None),
-                    }
-                    for p in plan.steps
-                ],
-            }
-            for plan in drive_plans
-        ],
+        "drives": [_drive_plan_to_dict(plan, recipe_cls) for plan in drive_plans],
     })
+
+
+def _drive_plan_to_dict(plan, recipe_cls) -> dict:
+    """One drive's part in a batch preview, with each step's estimated time
+    and their total. A skipped step takes none; the total is "complete" only
+    if every step that runs has an estimate (else it is what those that have
+    one add up to)."""
+    steps, total, complete = None, 0.0, True
+    context = collector.get_drive_context(plan.guid) if plan.steps else None
+    if plan.steps is not None:
+        facts = _drive_facts(plan.guid) if context else None
+        steps = []
+        for p in plan.steps:
+            estimate = _estimate(p.operation, context, p.params, facts) if p.supported and facts else None
+            if estimate:
+                total += estimate["seconds"]
+            elif p.supported:
+                complete = False
+            steps.append({
+                "operation": p.step.operation,
+                "operation_name": p.operation.name,
+                "destructive": p.operation.destructive,
+                "supported": p.supported,
+                "settings": _job_settings(p.step.operation, p.params),
+                "check": _step_check(p.step.check.to_dict() if p.step.check else None),
+                "estimate": estimate,
+            })
+    return {
+        "guid": plan.guid,
+        "excluded": plan.excluded,
+        # Starting a destructive recipe is refused (423) while any of its drives is locked.
+        "locked": recipe_cls.destructive and collector.is_drive_locked(plan.guid),
+        "steps": steps,
+        "estimate": None if steps is None else {"seconds": round(total), "complete": complete},
+    }
 
 
 @app.route("/api/batches", methods=["POST"])

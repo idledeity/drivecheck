@@ -124,6 +124,15 @@ class SecureEraseOperation(LoggedProcessOperation):
         passes = result["total_passes"]
         return f"Erased in {passes} pass{'es' if passes != 1 else ''}"
 
+    @classmethod
+    def surface_bytes(cls, context: DriveContext, params: dict) -> int | None:
+        capacity = context.traits.capacity_bytes
+        return capacity * (int(params["passes"]) + (1 if params["zero_fill"] else 0)) if capacity else None
+
+    @classmethod
+    def bytes_moved(cls, result: dict, params: dict, capacity: int | None) -> int | None:
+        return capacity * int(result["total_passes"]) if capacity else None
+
     def _configure(self, context: DriveContext, params: dict) -> None:
         self._total_passes = int(params["passes"]) + (1 if bool(params["zero_fill"]) else 0)
 

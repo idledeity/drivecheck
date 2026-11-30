@@ -46,6 +46,7 @@ from drives.tools import smartctl
 from drives.tools.smartctl import SelfTestType
 from drives.tools.timeout import ProbeTimeout
 from operations.catalog.smart_self_test_readers import Finished, Running, SelfTestReader, reader_for
+from operations.estimate import DriveFacts, Estimate, stated_self_test_seconds
 from operations.operation import OperationBase, OperationCancelled, OperationProgress, ReattachFailed
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,21 @@ class SmartSelfTestOperation(OperationBase):
     def supports(cls, context: DriveContext) -> bool:
         reader = reader_for(context.traits.drive_type)
         return reader is not None and cls.test_type in reader.test_types
+
+    @classmethod
+    def estimate(cls, context: DriveContext, params: dict, facts: DriveFacts) -> Estimate | None:
+        last = next((r for r in facts.past_runs if r.operation is cls), None)
+        if last is not None:
+            return Estimate(last.seconds, "How long its last run on this drive took.")
+        stated = stated_self_test_seconds(facts.smartctl, cls.test_type)
+        if stated:
+            return Estimate(stated, "The time the drive states for this test.")
+        return None
+
+    @classmethod
+    def bytes_moved(cls, result: dict, params: dict, capacity: int | None) -> int | None:
+        # A Long test reads the whole surface, so its time gives the drive's speed.
+        return capacity if cls.test_type == SelfTestType.LONG else None
 
     @classmethod
     def summarize(cls, result: dict) -> str | None:

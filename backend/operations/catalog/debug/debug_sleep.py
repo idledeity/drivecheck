@@ -8,6 +8,7 @@ Loaded only if config.yaml: jobs.enable_debug_operations is true.
 import logging
 import threading
 
+from operations.estimate import DriveFacts, Estimate
 from operations.operation import OperationBase, OperationCancelled, ParamSpec
 from drives.drive_models import DriveContext
 
@@ -58,6 +59,10 @@ class DebugSleepOperation(OperationBase):
         self._remaining = 0.0
         self._message = "Done"
         return {"slept_seconds": duration}
+
+    @classmethod
+    def estimate(cls, context: DriveContext, params: dict, facts: DriveFacts) -> Estimate | None:
+        return Estimate(float(params["duration"]), "Its Duration setting.")
 
     @classmethod
     def summarize(cls, result: dict) -> str | None:

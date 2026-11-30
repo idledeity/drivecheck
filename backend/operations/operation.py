@@ -9,9 +9,12 @@ holds one instance of that class for the duration of its run.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from drives.drive_models import DriveContext
+
+if TYPE_CHECKING:
+    from operations.estimate import DriveFacts, Estimate
 
 
 def format_bytes(n: int) -> str:
@@ -144,6 +147,28 @@ class OperationBase(ABC):
         Raise OperationCancelled if cancel() was called mid-run; any other
         exception marks the job as failed with str(exception) as the error.
         """
+
+    @classmethod
+    def estimate(cls, context: DriveContext, params: dict, facts: "DriveFacts") -> "Estimate | None":
+        """How long a run with these (validated) params should take on this
+        drive, or None with nothing to go on. Default: surface_bytes() at the
+        drive's speed (operations.estimate.surface_estimate), if this
+        operation moves a known number of bytes."""
+        from operations.estimate import surface_estimate  # it imports this module
+        total = cls.surface_bytes(context, params)
+        return None if total is None else surface_estimate(cls, total, context, facts)
+
+    @classmethod
+    def surface_bytes(cls, context: DriveContext, params: dict) -> int | None:
+        """Bytes a run with these params reads and writes in all, counting
+        every pass. Default: None (not a surface operation)."""
+        return None
+
+    @classmethod
+    def bytes_moved(cls, result: dict, params: dict, capacity: int | None) -> int | None:
+        """Bytes a completed run read and wrote in all, from its stored result,
+        so its time gives the drive's speed. Default: None (says nothing about it)."""
+        return None
 
     @classmethod
     def summarize(cls, result: dict) -> str | None:

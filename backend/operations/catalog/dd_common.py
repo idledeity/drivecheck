@@ -145,6 +145,15 @@ class DDOperation(LoggedProcessOperation):
     def summarize(cls, result: dict) -> str | None:
         return f"{cls.summary_verb} {format_bytes(result[cls.result_key])} with no errors"
 
+    @classmethod
+    def surface_bytes(cls, context: DriveContext, params: dict) -> int | None:
+        return _expected_bytes(int(params["block_size"]), int(params["count"]), int(params["skip"]),
+                               context.traits.capacity_bytes)
+
+    @classmethod
+    def bytes_moved(cls, result: dict, params: dict, capacity: int | None) -> int | None:
+        return result.get(cls.result_key)
+
     def __init__(self):
         super().__init__()
         self._block_size = 0

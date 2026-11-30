@@ -182,6 +182,18 @@ class BadblocksWriteTestOperation(LoggedProcessOperation):
         passes = result["passes"]
         return f"No bad blocks found in {passes} pass{'es' if passes != 1 else ''}"
 
+    # Each pass writes and reads back four patterns over the whole drive.
+    _SURFACE_PASSES_PER_PASS = 8
+
+    @classmethod
+    def surface_bytes(cls, context: DriveContext, params: dict) -> int | None:
+        capacity = context.traits.capacity_bytes
+        return capacity * cls._SURFACE_PASSES_PER_PASS * int(params["passes"]) if capacity else None
+
+    @classmethod
+    def bytes_moved(cls, result: dict, params: dict, capacity: int | None) -> int | None:
+        return capacity * cls._SURFACE_PASSES_PER_PASS * int(result["passes"]) if capacity else None
+
     def _configure(self, context: DriveContext, params: dict) -> None:
         self._passes = int(params["passes"])
 

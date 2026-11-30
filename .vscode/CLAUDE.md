@@ -617,6 +617,19 @@ Every operation defines:
 - `run(context: DriveContext, params: dict) -> dict` — execute and return result
 - `get_progress() -> dict` — `{ percent, message, status }` for long-running ops
 
+Optional, for the Run Task form's time estimate (`operations/estimate.py`,
+`POST /api/operations/estimate`, and per step in `/api/batches/preview`):
+
+- `estimate(context, params, facts)` — how long a run should take, plus a basis
+  sentence shown in the (i). `facts` = the drive's latest smartctl report plus
+  its completed runs. Worked out on request and never stored.
+- Surface operations (dd, badblocks, shred) only define `surface_bytes()` (what
+  this run will move) and `bytes_moved()` (what a past run moved). The default
+  `estimate()` divides by the drive's speed, taken from (1) this operation's last
+  run, (2) any other run covering ≥10% of the drive (a Long self-test counts),
+  (3) capacity ÷ the drive's stated Long-test time.
+- Self-tests use their last run on the drive, then the drive's stated time.
+
 ### Operation Registry
 All operations collected into a single registry at startup (list of classes, not
 instances). When a drive is selected, `supports(context)` is called on every
