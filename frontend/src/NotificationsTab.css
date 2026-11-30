@@ -1,0 +1,109 @@
+/* Settings › Notifications (NotificationsTab). Form rows reuse the Config
+   tab's .cfg-prop-row layout, so both read alike. */
+
+.ntf-tab { padding: 4px 2px 24px; }
+.ntf-tab-intro { font-size: 12px; color: var(--t3); line-height: 1.5; margin: 0 0 14px; max-width: 70ch; }
+.ntf-tab-muted { font-size: 12px; color: var(--t4); }
+
+.ntf-ch-row {
+  padding: 8px 10px;
+  border: 1px solid var(--bd);
+  border-radius: 5px;
+  margin-bottom: 8px;
+  background: var(--bb);
+}
+.ntf-ch-row.off .ntf-ch-name, .ntf-ch-row.off .ntf-ch-summary { opacity: 0.55; }
+
+.ntf-ch-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ntf-ch-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid var(--t5); }
+.ntf-ch-dot-sent    { background: var(--gn); border-color: var(--gn); }
+.ntf-ch-dot-failed  { background: var(--re); border-color: var(--re); }
+.ntf-ch-dot-pending { background: var(--wa); border-color: var(--wa); }
+
+.ntf-ch-name { font-size: 13px; color: var(--t1); font-weight: 500; }
+.ntf-ch-type, .ntf-ch-sev {
+  font-size: 10.5px;
+  color: var(--t4);
+  border: 1px solid var(--bd2);
+  border-radius: 8px;
+  padding: 0 6px;
+}
+.ntf-ch-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.ntf-ch-toggle { display: inline-flex; }
+/* The Config tab sizes its checkboxes through .cfg-prop-control; this one sits outside it. */
+.ntf-ch-toggle .cfg-ctl-bool, .ntf-kind .cfg-ctl-bool, .ntf-secret-clear .cfg-ctl-bool { width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
+
+/* Secrets: the same field as the Config tab's text inputs (which match type="text" only). */
+.cfg-prop-control input[type="password"] {
+  font-size: 12.5px;
+  color: var(--t1);
+  background: var(--bi);
+  border: 1px solid var(--bd2);
+  border-radius: 4px;
+  padding: 3px 8px;
+  outline: none;
+  min-width: 130px;
+}
+.ntf-ch-delete:hover:not(:disabled) { color: var(--re); }
+
+.ntf-ch-summary {
+  margin: 4px 0 0 16px;
+  font-size: 11px;
+  color: var(--t4);
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.ntf-ch-test { margin: 4px 0 0 16px; font-size: 11px; }
+.ntf-ch-test.ok   { color: var(--gn); }
+.ntf-ch-test.fail { color: var(--re); overflow-wrap: anywhere; }
+.ntf-ch-test .asof { color: var(--t5); margin-left: 4px; }
+
+.ntf-type-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px solid var(--bd2);
+  border-radius: 5px;
+}
+.ntf-type-choice-title { font-size: 12px; color: var(--t2); margin-bottom: 2px; }
+.ntf-type-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  background: var(--bb);
+  border: 1px solid var(--bd);
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.ntf-type-btn:hover, .ntf-type-btn:focus-visible { border-color: var(--cy); }
+.ntf-type-name { font-size: 12.5px; color: var(--t1); }
+.ntf-type-help { font-size: 11px; color: var(--t4); }
+
+.ntf-form {
+  padding: 10px 12px;
+  border: 1px solid var(--cy);
+  border-radius: 5px;
+  margin-bottom: 8px;
+}
+.ntf-form-title { font-size: 12.5px; color: var(--t1); font-weight: 500; margin-bottom: 4px; }
+.ntf-form-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+
+.ntf-wide { min-width: min(320px, 60vw); }
+.ntf-host-port { display: flex; gap: 6px; }
+.ntf-host-port .cfg-ctl-num { width: 80px; }
+
+.ntf-secret { display: flex; align-items: center; gap: 8px; }
+.ntf-secret-clear { font-size: 11px; color: var(--t4); display: inline-flex; align-items: center; gap: 4px; }
+
+.ntf-kinds { display: flex; flex-direction: column; gap: 3px; }
+.ntf-kind { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--t3); }
+
+@media (max-width: 640px) {
+  .ntf-ch-actions { margin-left: 16px; width: 100%; }
+}

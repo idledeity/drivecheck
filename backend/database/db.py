@@ -1364,3 +1364,17 @@ def get_last_deliveries() -> dict[str, sqlite3.Row]:
             "   ON d.channel_id = m.channel_id AND d.updated_at = m.latest"
         ).fetchall()
     return {r["channel_id"]: r for r in rows}
+
+
+def get_drive_alert_ids() -> list[int]:
+    """Ids of the warnings and criticals a drive card should show: conditions
+    still open (read or not), and unread one-offs (a task failed). A keyed
+    one whose condition has since cleared isn't shown. Newest first."""
+    with _connection() as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT id FROM notifications"
+            " WHERE drive_guid IS NOT NULL AND severity IN ('warning', 'critical')"
+            "   AND ((key IS NULL AND acked_at IS NULL)"
+            "        OR (key IS NOT NULL AND resolved_at IS NULL AND resolves = 0))"
+            " ORDER BY id DESC LIMIT 500"
+        )]

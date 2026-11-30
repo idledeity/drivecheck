@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { IconArrowDown, IconArrowUp, IconClock, IconLoader2, IconServer, IconTemperature } from "@tabler/icons-react"
+import { IconAlertOctagon, IconAlertTriangle, IconArrowDown, IconArrowUp, IconClock, IconLoader2, IconServer, IconTemperature } from "@tabler/icons-react"
 import type { Drive, Job } from "./types"
 import { SIGNALS, DEFAULT_FOOTER_SIGNALS } from "./signals"
 import SignalValue from "./SignalValue"
@@ -30,6 +30,8 @@ import type { TrendMetric } from "./DriveTrendPopover"
 import { seriesStyle } from "./charts/drivePalette"
 import type { SeriesStyle } from "./charts/drivePalette"
 import HealthBadge from "./HealthBadge"
+import NotificationRow from "./NotificationRow"
+import { useDriveAlerts, useNotifications, worstSeverity } from "./notificationsContext"
 import { healthDisplay } from "./healthBands"
 import "./DriveCard.css"
 
@@ -102,6 +104,12 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
   const { jobs: allJobs, cancelJob, cancelBatch } = useJobs()
   // A full read asked for by hand is under way: the self-test popover says so.
   const smartReading = useSmartRead().reading.has(drive.guid)
+  // Open warning/critical conditions and unread warning/critical one-offs
+  // (a failed task) for this drive: the alert icon beside the health badge.
+  const alerts = useDriveAlerts(drive.guid)
+  const { ack } = useNotifications()
+  const unreadAlerts = alerts.filter(n => n.acked_at === null)
+  const alertTone = worstSeverity(alerts)
 
   // The menu opens at the pointer, where this card's popover would open
   // too, on top of it: close that (and any pending one) first.
@@ -154,6 +162,22 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
     </>,
     tests: <SelfTestPopover drive={drive} reading={smartReading} />,
     locate: <LocatePopover drive={drive} onLocate={onLocate} />,
+    alerts: alerts.length > 0 && (
+      <div className="dc-alerts-pop">
+        <div className="dc-pop-head">
+          <span className="dc-pop-title">Alerts</span>
+          {unreadAlerts.length > 0 && (
+            <button className="tinted-btn tinted-btn-sm tint-cy" onClick={() => ack(unreadAlerts.map(n => n.id))}>
+              Mark read
+            </button>
+          )}
+        </div>
+        {alerts.map(n => <NotificationRow key={n.id} n={n} hideDrive onRead={id => ack([id])} />)}
+        <div className="dc-alerts-note">
+          A current condition stays here until it clears; anything else, until it's read.
+        </div>
+      </div>
+    ),
   }[pop.open && !isTrendKey(pop.open) ? pop.open : "task"]
   const trendMetric = pop.open && isTrendKey(pop.open) ? pop.open.slice(TREND.length) as TrendMetric : null
   const popoverClass = trendMetric || pop.open === "health" ? " dc-popover-chart" : pop.open === "task" || pop.open === "locate" ? "" : " dc-popover-wide"
@@ -229,6 +253,16 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
           {drive.capacity_bytes && <span className="dc-model dc-cap">{formatCapacity(drive.capacity_bytes)}</span>}
           {drive.label && <span className="dc-label">({drive.label})</span>}
         </div>
+        {alertTone && (
+          <span
+            className={`dc-alert dc-alert-${alertTone}${unreadAlerts.length === 0 ? " read" : ""}`}
+            {...pop.trigger("alerts")}
+            role="img"
+            aria-label={`${alerts.length} alert${alerts.length === 1 ? "" : "s"}${unreadAlerts.length ? `, ${unreadAlerts.length} unread` : ""}`}
+          >
+            {alertTone === "critical" ? <IconAlertOctagon size={14} /> : <IconAlertTriangle size={14} />}
+          </span>
+        )}
         <HealthBadge status={drive.health_status} score={drive.health_pct} {...pop.trigger("health")} />
       </div>
 
@@ -370,7 +404,7 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
 
 // Trend popovers are keyed "trend:<metric>".
 const TREND = "trend:"
-type PopoverKey = "task" | "queued" | "batch" | "last" | "complete" | "health" | "tests" | "locate" | `${typeof TREND}${TrendMetric}`
+type PopoverKey = "task" | "queued" | "batch" | "last" | "complete" | "health" | "tests" | "locate" | "alerts" | `${typeof TREND}${TrendMetric}`
 const isTrendKey = (key: PopoverKey): key is `${typeof TREND}${TrendMetric}` => key.startsWith(TREND)
 // Without a color from the grid (e.g. in tests): the first series color.
 const DEFAULT_TREND_STYLE = seriesStyle(0)

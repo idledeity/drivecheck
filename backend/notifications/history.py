@@ -39,6 +39,20 @@ def list_notifications(limit: int = 50, before_id: int | None = None, drive_guid
     return [_notification(r, deliveries[r["id"]]) for r in rows]
 
 
+def drive_alerts() -> dict[str, list[Notification]]:
+    """Per drive, newest first: its open warning / critical conditions and
+    unread warning / critical one-offs (see db.get_drive_alert_ids)."""
+    ids = db.get_drive_alert_ids()
+    if not ids:
+        return {}
+    rows = db.get_notifications(limit=len(ids), ids=ids)
+    deliveries = db.get_notification_deliveries(ids)
+    out: dict[str, list[Notification]] = {}
+    for r in rows:
+        out.setdefault(r["drive_guid"], []).append(_notification(r, deliveries[r["id"]]))
+    return out
+
+
 def get(notification_id: int) -> Notification | None:
     rows = db.get_notifications(limit=1, ids=[notification_id])
     if not rows:

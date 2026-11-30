@@ -430,3 +430,84 @@ export interface SelfTestCoverage {
    *  stopped returning its log, so what's shown may be out of date. */
   log_missing: boolean
 }
+
+// --- Notifications (/api/notifications*) ---------------------------------------
+
+/** Syslog order, quietest first. */
+export type Severity = "info" | "notice" | "warning" | "critical"
+
+export interface NotificationDelivery {
+  channel_id: string
+  status: "pending" | "sent" | "failed"
+  attempts: number
+  /** The last attempt's error, if it failed. */
+  error: string | null
+  updated_at: string
+}
+
+export interface AppNotification {
+  id: number
+  created_at: string
+  /** Event kind, e.g. "health", "task" (GET /api/notifications/channels lists them). */
+  kind: string
+  severity: Severity
+  /** Starts with the drive's name for drive events: "<name>: <what>". */
+  title: string
+  body: string
+  drive_guid: string | null
+  /** The condition it's about; a later event with the same key closes it. */
+  key: string | null
+  facts: Record<string, unknown>
+  /** The event says its condition cleared. */
+  resolves: boolean
+  /** When a later event about the same condition closed it. */
+  resolved_at: string | null
+  /** A condition still current. */
+  open: boolean
+  acked_at: string | null
+  deliveries: NotificationDelivery[]
+}
+
+export interface NotificationAlerts {
+  /** Unread notifications per severity (absent = none). */
+  unacked: Partial<Record<Severity, number>>
+  /** Per drive guid, newest first: open warning/critical conditions, and
+   *  unread warning/critical one-offs. */
+  drives: Record<string, AppNotification[]>
+}
+
+export type ChannelType = "log" | "script" | "email" | "webhook"
+
+/** A channel as the API serves it: secrets only as {set}. */
+export interface NotificationChannel {
+  id: string
+  type: ChannelType
+  name: string
+  enabled: boolean
+  min_severity: Severity
+  /** null: every kind. */
+  kinds: string[] | null
+  last_delivery: { status: NotificationDelivery["status"]; error: string | null; updated_at: string; notification_id: number } | null
+  // email
+  mode?: "smtp" | "sendmail"
+  to?: string[]
+  from?: string
+  smtp_host?: string
+  smtp_port?: number
+  smtp_security?: "starttls" | "tls" | "none"
+  smtp_username?: string
+  smtp_password?: { set: boolean }
+  // webhook
+  preset?: "json" | "ntfy" | "gotify"
+  url?: string
+  token?: { set: boolean }
+}
+
+export interface ChannelsResponse {
+  channels: NotificationChannel[]
+  kinds: Record<string, string>
+  severities: Severity[]
+  /** Config-file-only commands; null when not set. */
+  script_command: string | null
+  sendmail_command: string | null
+}

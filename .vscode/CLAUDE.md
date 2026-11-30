@@ -843,6 +843,27 @@ ntfy / Gotify presets).
   `last_delivery`, `types`, `kinds`, `severities`, `script_command`,
   `sendmail_command`), `POST` (create, 201), `PATCH /<id>`, `DELETE /<id>`,
   `POST /<id>/test` → `{"ok", "error"}`.
+- UI. App polls `GET /api/notifications/alerts` every 10 s (`unacked` per
+  severity + `drives`: per guid, open warning/critical conditions and unread
+  warning/critical keyless one-offs — a keyed alert whose condition cleared
+  drops off) into `NotificationsContext` (`notificationsContext.ts`: `alerts`,
+  `refresh`, `ack(ids?)`). **Header bell** (`NotificationBell`, in
+  `GridControls`): count of unread warnings + criticals (red if any critical,
+  else amber), a grey dot when only info/notice are unread; panel = the log
+  (All | Warnings, 50 a page + Show older, refreshed every 10 s while open),
+  rows from `NotificationRow` (severity icon, unread dot, "current" /
+  "superseded" tags, click expands body + deliveries and marks it read),
+  "Mark all read". **Drive card alert icon** (`.dc-alert`, before the health
+  badge — user's idea, 2026-11-29): octagon red for critical, triangle amber
+  for warning, dimmed once every alert is read (condition still current);
+  popover "alerts" lists them (title without the drive prefix) + Mark read.
+  **Settings › Notifications** (`NotificationsTab`, kept mounted like Config;
+  unsaved channel edits count toward the close prompt): channel rows (last
+  delivery dot, type/severity chips, on/off switch — reversible, no confirm —
+  Send test with inline result, edit, delete via `useConfirm`), type chooser,
+  form reusing `.cfg-prop-row` (secrets: "Saved — type to replace" + Remove).
+  Temperature limits / address stay in Config › Notifications. Readers check
+  the reply's shape before using it.
 - Pruned with the history window, except a key's open row.
 - API: `GET /api/notifications` (`limit`, `before` id, `guid`,
   `min_severity`; returns `notifications` + `unacked` per severity),

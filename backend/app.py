@@ -678,6 +678,17 @@ def list_notifications():
     })
 
 
+@app.route("/api/notifications/alerts")
+def notification_alerts():
+    """What the UI polls: unread counts per severity, and per drive the
+    warnings and criticals its card shows (unread, or still open)."""
+    return jsonify({
+        "unacked": db.count_unacked_notifications(),
+        "drives": {guid: [notify_history.to_dict(n) for n in items]
+                   for guid, items in notify_history.drive_alerts().items()},
+    })
+
+
 @app.route("/api/notifications/ack", methods=["POST"])
 def ack_notifications():
     """Mark notifications read: body {"ids": [...]}, or no ids for every unread one."""

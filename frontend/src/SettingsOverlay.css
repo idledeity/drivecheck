@@ -120,6 +120,7 @@
 }
 
 .so-nav-icon-config { color: var(--cy); opacity: 0.65; flex-shrink: 0; }
+.so-nav-icon-notifications { color: var(--ag); opacity: 0.65; flex-shrink: 0; }
 .so-nav-icon-logs   { color: var(--wa); opacity: 0.65; flex-shrink: 0; }
 .so-nav-icon-about  { color: var(--sel); opacity: 0.65; flex-shrink: 0; }
 

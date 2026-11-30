@@ -11,11 +11,15 @@ import { useUnseenResults } from "./jobHistory"
 import { JobsContext, type JobsContextValue } from "./jobsContext"
 import ConfirmProvider from "./ConfirmProvider"
 import { SmartReadContext, type SmartReadContextValue } from "./smartReadContext"
-import type { Drive, Job, LocateStatus, Settings, SortState } from "./types"
+import { NotificationsContext, type NotificationsContextValue } from "./notificationsContext"
+import type { Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState } from "./types"
 import { driveColorOrder, driveStyles } from "./charts/drivePalette"
 import "./App.css"
 
 const EMPTY_JOBS: Job[] = []
+const NO_ALERTS: NotificationAlerts = { unacked: {}, drives: {} }
+// Notifications change on SMART reads and task ends, not by the second.
+const ALERTS_POLL_MS = 10_000
 
 function cmpStr(a: string | null | undefined, b: string | null | undefined) {
   if (a == null && b == null) return 0
@@ -126,6 +130,33 @@ export default function App() {
     const id = setInterval(() => { loadDrives(); loadJobs() }, 2_000)
     return () => clearInterval(id)
   }, [])
+
+  // Unread counts for the bell and each drive card's alerts.
+  const [alerts, setAlerts] = useState<NotificationAlerts>(NO_ALERTS)
+  const loadAlerts = useCallback(() => {
+    fetch("/api/notifications/alerts")
+      .then(r => r.ok ? r.json() : null)
+      // Only a reply of the right shape: anything else keeps the last one.
+      .then(data => {
+        if (data && typeof data.unacked === "object" && data.unacked !== null && typeof data.drives === "object" && data.drives !== null) setAlerts(data)
+      })
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
+    loadAlerts()
+    const id = setInterval(loadAlerts, ALERTS_POLL_MS)
+    return () => clearInterval(id)
+  }, [loadAlerts])
+  const notificationsContext: NotificationsContextValue = useMemo(() => ({
+    alerts,
+    refresh: loadAlerts,
+    ack: (ids?: number[]) =>
+      fetch("/api/notifications/ack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ids === undefined ? {} : { ids }),
+      }).then(() => loadAlerts()).catch(() => {}),
+  }), [alerts, loadAlerts])
 
   // Fetched at load and again whenever another job finishes.
   const finishedKey = useMemo(() => {
@@ -425,6 +456,7 @@ export default function App() {
 
   return (
     <JobsContext.Provider value={jobsContext}>
+    <NotificationsContext.Provider value={notificationsContext}>
     <SmartReadContext.Provider value={smartReadContext}>
     <ConfirmProvider>
     <div>
@@ -489,6 +521,7 @@ export default function App() {
     </div>
     </ConfirmProvider>
     </SmartReadContext.Provider>
+    </NotificationsContext.Provider>
     </JobsContext.Provider>
   )
 }

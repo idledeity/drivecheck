@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { IconArrowsSort, IconDeselect, IconRefresh, IconScan, IconLogout, IconSelectAll, IconSettings } from "@tabler/icons-react"
 import type { Drive, SortKey, SortState } from "./types"
+import NotificationBell from "./NotificationBell"
 
 interface Props {
   drives: Drive[]
@@ -113,6 +114,7 @@ export default function GridControls({ drives, selected, onSelectAll, onUnselect
           </div>
         )}
       </div>
+      <NotificationBell />
       <button className="gc-btn" onClick={onOpenSettings} title="Settings">
         <IconSettings size={13} />
         <span>Settings</span>

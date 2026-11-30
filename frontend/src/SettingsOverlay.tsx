@@ -1,15 +1,16 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { createPortal } from "react-dom"
-import { IconX, IconRefresh, IconPower, IconRotate2, IconInfoCircle, IconAdjustments, IconFileText, IconListNumbers, IconTextWrap, IconFilter, IconChevronUp, IconChevronDown, IconAlertTriangle, IconSettings } from "@tabler/icons-react"
+import { IconX, IconRefresh, IconPower, IconRotate2, IconInfoCircle, IconAdjustments, IconFileText, IconListNumbers, IconTextWrap, IconFilter, IconChevronUp, IconChevronDown, IconAlertTriangle, IconSettings, IconBell } from "@tabler/icons-react"
 import type { ConfigProp, LogRecord, ProbeWarning } from "./types"
 import CollapseToggle from "./CollapseToggle"
 import ManageProbesDialog from "./ManageProbesDialog"
+import NotificationsTab from "./NotificationsTab"
 import HoverReveal from "./HoverReveal"
 import { useConfirm } from "./confirmContext"
 import { answersWithin, goTo, pendingSchemeMove, type SchemeMove } from "./schemeSwitch"
 import "./SettingsOverlay.css"
 
-type SettingsTab = "config" | "logs" | "about"
+type SettingsTab = "config" | "notifications" | "logs" | "about"
 
 function configValuesEqual(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b))
@@ -33,6 +34,7 @@ function numberPropError(prop: ConfigProp, value: unknown): string | null {
 
 const TABS: { id: SettingsTab; label: string; icon: typeof IconAdjustments; iconClass: string }[] = [
   { id: "config", label: "Config", icon: IconAdjustments, iconClass: "so-nav-icon-config" },
+  { id: "notifications", label: "Notifications", icon: IconBell, iconClass: "so-nav-icon-notifications" },
   { id: "logs",   label: "Logs",   icon: IconFileText,    iconClass: "so-nav-icon-logs"   },
   { id: "about",  label: "About",  icon: IconInfoCircle,  iconClass: "so-nav-icon-about"  },
 ]
@@ -45,6 +47,7 @@ export default function SettingsOverlay({ onClose }: Props) {
   const [tab, setTab] = useState<SettingsTab>("config")
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [configDirty, setConfigDirty] = useState(false)
+  const [channelDirty, setChannelDirty] = useState(false)
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false)
 
   // Routes every close trigger (X button, Escape, scrim click) through one
@@ -52,9 +55,9 @@ export default function SettingsOverlay({ onClose }: Props) {
   // of them silently discard the pending changes ConfigTab is now keeping
   // alive across tab switches.
   const requestClose = useCallback(() => {
-    if (configDirty) setCloseConfirmOpen(true)
+    if (configDirty || channelDirty) setCloseConfirmOpen(true)
     else onClose()
-  }, [configDirty, onClose])
+  }, [configDirty, channelDirty, onClose])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === "Escape") requestClose() }
@@ -98,6 +101,10 @@ export default function SettingsOverlay({ onClose }: Props) {
             <div className={`so-tab-panel${tab === "config" ? "" : " so-tab-hidden"}`}>
               <ConfigTab onDirtyChange={setConfigDirty} />
             </div>
+            {/* Kept mounted too: a half-filled channel form survives a tab switch. */}
+            <div className={`so-tab-panel${tab === "notifications" ? "" : " so-tab-hidden"}`}>
+              <NotificationsTab onDirtyChange={setChannelDirty} />
+            </div>
             {tab === "logs"   && <LogsTab />}
             {tab === "about"  && <AboutTab />}
           </div>
@@ -105,7 +112,7 @@ export default function SettingsOverlay({ onClose }: Props) {
       </div>
       {closeConfirmOpen && (
         <ConfirmModal
-          message="Discard unsaved config changes?"
+          message={channelDirty && !configDirty ? "Discard unsaved channel changes?" : "Discard unsaved config changes?"}
           detail="Closing Settings now will discard any edits that haven't been saved."
           confirmLabel="Discard & Close"
           onConfirm={() => { setCloseConfirmOpen(false); onClose() }}

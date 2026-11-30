@@ -60,6 +60,24 @@
   flex-shrink: 0;
 }
 
+/* Alert icon (notifications): open warning/critical conditions and unread
+   warning/critical one-offs. Sits before the badge, which it pushes right. */
+.dc-r1 .dc-alert {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  cursor: pointer;
+}
+.dc-r1 .dc-alert + .health-badge { margin-left: 0; }
+.dc-alert-warning  { color: var(--wa); }
+.dc-alert-critical { color: var(--re); }
+/* Every alert read: the condition is still current, but quieter. */
+.dc-alert.read { opacity: 0.55; }
+
+.dc-alerts-pop { margin: -2px -4px; }
+.dc-alerts-pop .dc-pop-head { padding: 0 4px 4px; }
+.dc-alerts-note { padding: 6px 4px 0; font-size: 10.5px; color: var(--t5); }
+
 .dc-r1-id {
   display: flex;
   align-items: center;

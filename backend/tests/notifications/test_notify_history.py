@@ -61,3 +61,16 @@ def test_prune_keeps_open_conditions_and_drops_old_deliveries():
     assert closed not in left and one_off not in left
     assert all(not v for v in db.get_notification_deliveries([closed, one_off]).values())
     assert db.get_pending_deliveries() == [(still_open, "phone", 0)]
+
+
+def test_drive_alerts_are_unread_or_open_warnings_and_criticals():
+    unread_task = _store(kind="task", drive_guid="g1")
+    read_task = _store(kind="task", drive_guid="g1")
+    open_read = _store(drive_guid="g1", key="health_band:g1", severity=Severity.CRITICAL)
+    _store(drive_guid="g2", key="pending:g2")
+    _store(drive_guid="g2", key="pending:g2", severity=Severity.INFO, resolves=True)   # cleared
+    _store(drive_guid="g2", severity=Severity.NOTICE)                                   # too quiet
+    _store(severity=Severity.CRITICAL)                                                  # no drive
+    db.ack_notifications("2026-11-29T11:00:00+00:00", [read_task, open_read])
+    alerts = history.drive_alerts()
+    assert {g: [n.id for n in ns] for g, ns in alerts.items()} == {"g1": [open_read, unread_task]}
