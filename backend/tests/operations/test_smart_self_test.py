@@ -17,7 +17,9 @@ from operations.catalog import smart_self_test_base
 from operations.catalog.smart_self_test_base import _log_has_new_entry
 from operations.catalog.smart_self_test_conveyance import SmartSelfTestConveyanceOperation
 from operations.catalog.smart_self_test_long import SmartSelfTestLongOperation
+from operations.catalog.smart_self_test_readers import AtaReader
 from operations.catalog.smart_self_test_short import SmartSelfTestShortOperation
+from operations.operation import OperationCancelled, ReattachFailed
 
 DEVICE = "/dev/sdz"
 
@@ -300,3 +302,63 @@ def test_real_ata_finished_during_downtime_is_recovered(smartctl_script):
     op = SmartSelfTestShortOperation()
     result = op.reattach(_context(DriveType.HDD), {}, {"start_hours": REAL_ATA_START_HOURS})
     assert result["result"] == "Completed without error"
+
+
+# ---------------------------------------------------------------------------
+# Real ATA responses past 65,535 power-on hours — the log's 16-bit hours wrap
+# ---------------------------------------------------------------------------
+
+REAL_WRAPPED = json.loads((Path(__file__).parent / "fixtures" / "smart_ata_wrapped_long_selftest.json").read_text())
+
+
+@pytest.mark.parametrize("capture,start_hours", [("sdg_completed", 67443), ("sdh_completed", 66296)])
+def test_real_ata_wrapped_long_finished_during_downtime_is_recovered(smartctl_script, capture, start_hours):
+    # The log stamps the long test with the low 16 bits of the hour it ended
+    # (1912 = 67448 - 65536 on sdg), not the full start hour that was saved.
+    smartctl_script.append(REAL_WRAPPED[capture])
+    op = SmartSelfTestLongOperation()
+    result = op.reattach(_context(DriveType.HDD), {}, {"start_hours": start_hours})
+    assert result["result"] == "Completed without error"
+
+
+def test_real_ata_long_logged_before_the_start_is_not_ours(smartctl_script):
+    # sdg's newest long entry is at 67448h: a test started later isn't it.
+    smartctl_script.append(REAL_WRAPPED["sdg_completed"])
+    op = SmartSelfTestLongOperation()
+    with pytest.raises(ReattachFailed, match="could not confirm"):
+        op.reattach(_context(DriveType.HDD), {}, {"start_hours": 67449})
+
+
+def test_finished_previous_entry_is_not_taken_as_the_running_test():
+    # These drives don't list a running test, so table[0] is the last finished one.
+    assert AtaReader().running_hours(REAL_WRAPPED["sdg_completed"]) is None
+
+
+def test_wrapped_in_progress_entry_matches_the_full_start_hours(smartctl_script):
+    running = {"type": {"value": 2, "string": "Extended offline"}, "lifetime_hours": 1907,
+               "status": {"value": 249, "string": "Self-test routine in progress", "remaining_percent": 90}}
+    done = {"type": {"value": 2, "string": "Extended offline"}, "lifetime_hours": 1912,
+            "status": {"value": 0, "string": "Completed without error", "passed": True}}
+    smartctl_script.extend([_ata([running], remaining=90, poh=67443), _ata([done], poh=67448)])
+    op = SmartSelfTestLongOperation()
+    result = op.reattach(_context(DriveType.HDD), {}, {"start_hours": 67443})
+    assert "without error" in result["result"]
+
+
+REAL_EXOS_LONG = json.loads((Path(__file__).parent / "fixtures" / "smart_ata_exos_x16_long_in_progress.json").read_text())
+
+
+def test_real_exos_long_running_entry_stamped_after_the_start_is_ours(smartctl_script):
+    # Seven hours into a long test started at 20959h, the running entry reads 20966h.
+    smartctl_script.append(REAL_EXOS_LONG)
+    op = SmartSelfTestLongOperation()
+    op._cancel_event.set()  # stop at the first poll: getting there means it reattached
+    with pytest.raises(OperationCancelled):
+        op.reattach(_context(DriveType.HDD), {}, {"start_hours": 20959})
+
+
+def test_real_exos_long_running_entry_stamped_before_the_start_is_not_ours(smartctl_script):
+    smartctl_script.append(REAL_EXOS_LONG)
+    op = SmartSelfTestLongOperation()
+    with pytest.raises(ReattachFailed, match="different self-test"):
+        op.reattach(_context(DriveType.HDD), {}, {"start_hours": 20967})

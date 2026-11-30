@@ -1,0 +1,191 @@
+{
+  "_source": "smartctl -j -a on two real SATA drives (HP MB3000GCVBT, via SAT) past 65,535 power-on hours, 2026-11-29, after a long self-test (started 67443h on sdg, 66296h on sdh) finished while the backend was restarting. The log's 16-bit lifetime_hours wraps; the long entry is stamped with the hour it ended.",
+  "sdg_completed": {
+    "device": {
+      "name": "/dev/sdg",
+      "info_name": "/dev/sdg [SAT]",
+      "type": "sat",
+      "protocol": "ATA"
+    },
+    "ata_smart_data": {
+      "offline_data_collection": {
+        "status": {
+          "value": 130,
+          "string": "was completed without error",
+          "passed": true
+        },
+        "completion_seconds": 34800
+      },
+      "self_test": {
+        "status": {
+          "value": 0,
+          "string": "completed without error",
+          "passed": true
+        },
+        "polling_minutes": {
+          "short": 2,
+          "extended": 378,
+          "conveyance": 5
+        }
+      },
+      "capabilities": {
+        "values": [
+          123,
+          3
+        ],
+        "exec_offline_immediate_supported": true,
+        "offline_is_aborted_upon_new_cmd": false,
+        "offline_surface_scan_supported": true,
+        "self_tests_supported": true,
+        "conveyance_self_test_supported": true,
+        "selective_self_test_supported": true,
+        "attribute_autosave_enabled": true,
+        "error_logging_supported": true,
+        "gp_logging_supported": true
+      }
+    },
+    "power_on_time": {
+      "hours": 67450
+    },
+    "ata_smart_self_test_log": {
+      "standard": {
+        "revision": 1,
+        "table": [
+          {
+            "type": {
+              "value": 2,
+              "string": "Extended offline"
+            },
+            "status": {
+              "value": 0,
+              "string": "Completed without error",
+              "passed": true
+            },
+            "lifetime_hours": 1912
+          },
+          {
+            "type": {
+              "value": 3,
+              "string": "Conveyance offline"
+            },
+            "status": {
+              "value": 0,
+              "string": "Completed without error",
+              "passed": true
+            },
+            "lifetime_hours": 1907
+          },
+          {
+            "type": {
+              "value": 1,
+              "string": "Short offline"
+            },
+            "status": {
+              "value": 0,
+              "string": "Completed without error",
+              "passed": true
+            },
+            "lifetime_hours": 1907
+          }
+        ],
+        "count": 3,
+        "error_count_total": 0,
+        "error_count_outdated": 0
+      }
+    }
+  },
+  "sdh_completed": {
+    "device": {
+      "name": "/dev/sdh",
+      "info_name": "/dev/sdh [SAT]",
+      "type": "sat",
+      "protocol": "ATA"
+    },
+    "ata_smart_data": {
+      "offline_data_collection": {
+        "status": {
+          "value": 130,
+          "string": "was completed without error",
+          "passed": true
+        },
+        "completion_seconds": 34560
+      },
+      "self_test": {
+        "status": {
+          "value": 0,
+          "string": "completed without error",
+          "passed": true
+        },
+        "polling_minutes": {
+          "short": 2,
+          "extended": 374,
+          "conveyance": 5
+        }
+      },
+      "capabilities": {
+        "values": [
+          123,
+          3
+        ],
+        "exec_offline_immediate_supported": true,
+        "offline_is_aborted_upon_new_cmd": false,
+        "offline_surface_scan_supported": true,
+        "self_tests_supported": true,
+        "conveyance_self_test_supported": true,
+        "selective_self_test_supported": true,
+        "attribute_autosave_enabled": true,
+        "error_logging_supported": true,
+        "gp_logging_supported": true
+      }
+    },
+    "power_on_time": {
+      "hours": 66304
+    },
+    "ata_smart_self_test_log": {
+      "standard": {
+        "revision": 1,
+        "table": [
+          {
+            "type": {
+              "value": 2,
+              "string": "Extended offline"
+            },
+            "status": {
+              "value": 0,
+              "string": "Completed without error",
+              "passed": true
+            },
+            "lifetime_hours": 766
+          },
+          {
+            "type": {
+              "value": 3,
+              "string": "Conveyance offline"
+            },
+            "status": {
+              "value": 0,
+              "string": "Completed without error",
+              "passed": true
+            },
+            "lifetime_hours": 760
+          },
+          {
+            "type": {
+              "value": 1,
+              "string": "Short offline"
+            },
+            "status": {
+              "value": 0,
+              "string": "Completed without error",
+              "passed": true
+            },
+            "lifetime_hours": 760
+          }
+        ],
+        "count": 3,
+        "error_count_total": 0,
+        "error_count_outdated": 0
+      }
+    }
+  }
+}

@@ -22,6 +22,7 @@ this module.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from analysis.self_tests import unwrap_ata_hours
 from drives.drive_models import DriveType
 from drives.tools.smartctl import SelfTestType
 
@@ -63,17 +64,24 @@ class SelfTestReader(ABC):
 
     @abstractmethod
     def running_hours(self, data: dict) -> int | None:
-        """Hours stamped on the running test, if the drive reports any. 0 or None
-        means unknown; a different non-zero value means another test is running."""
+        """Hours stamped on the running test, if the drive reports any: the start
+        hour or a later one. 0 or None means unknown; a non-zero value before the
+        start means another test is running."""
 
     @abstractmethod
-    def completed_at(self, data: dict, start_hours: int) -> Finished | None:
-        """The finished log entry recorded for a test started at start_hours, if any."""
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
+        """The finished log entry recorded for a test_type test started at start_hours, if any."""
 
 
 def _ata_scsi_passed(result: str) -> bool:
     # Drives word success differently: "Completed" (SAS), "completed without error" (ATA).
     return "without error" in result.lower() or result == "Completed"
+
+
+# ATA self-test log type codes per test: offline, then the same test run captive.
+_ATA_TYPE_CODES = {SelfTestType.SHORT: (1, 129), SelfTestType.LONG: (2, 130), SelfTestType.CONVEYANCE: (3, 131)}
+# ATA log status values whose high nibble is 0xF are a test still running.
+_ATA_IN_PROGRESS = 0xF
 
 
 class AtaReader(SelfTestReader):
@@ -93,22 +101,42 @@ class AtaReader(SelfTestReader):
     def start_hours(self, data: dict) -> int | None:
         # Some ATA drives show the in-progress log entry as "NOW" (JSON:
         # lifetime_hours=0) until the test completes, so the log can't be relied
-        # on at start. The top-level power_on_time.hours is always populated, and
-        # on the drives observed the completed entry is stamped with that value.
+        # on at start. The top-level power_on_time.hours is always populated; the
+        # completed entry is stamped with it or a later hour (see completed_at).
         return data.get("power_on_time", {}).get("hours")
 
     def running_hours(self, data: dict) -> int | None:
-        # 0 ("NOW") on some drives until the test completes; others (seen on a
-        # Seagate Exos X16) stamp the real hours at start.
+        # Only an in-progress entry is the running test. Some drives (seen on an
+        # HP MB3000GCVBT) don't list a running test at all, so table[0] is the
+        # previous one. In-progress entries read 0 ("NOW") on some drives; a
+        # Seagate Exos X16 stamps the current hour, updated as the test runs.
         table = self.log(data)
-        return table[0].get("lifetime_hours") if table else None
+        if not table or table[0].get("status", {}).get("value", 0) >> 4 != _ATA_IN_PROGRESS:
+            return None
+        hours = table[0].get("lifetime_hours")
+        return unwrap_ata_hours(hours, _poh(data)) if hours else hours
 
-    def completed_at(self, data: dict, start_hours: int) -> Finished | None:
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
+        # The newest finished entry of this type, if stamped at or after the start.
+        # Not an exact match: an HP MB3000GCVBT stamps the hour the test ended
+        # (a long test started at 67443h logged at 67448h), the Exos the start hour.
+        # Log hours are 16 bits, so unwrap them against the current hours.
+        codes = _ATA_TYPE_CODES[test_type]
         for entry in self.log(data):
-            if entry.get("lifetime_hours") == start_hours:
-                result = entry.get("status", {}).get("string", "Unknown")
-                return Finished(result, _ata_scsi_passed(result))
+            hours = entry.get("lifetime_hours")
+            status = entry.get("status", {})
+            if (entry.get("type", {}).get("value") not in codes or hours is None
+                    or status.get("value", 0) >> 4 == _ATA_IN_PROGRESS):
+                continue
+            if unwrap_ata_hours(hours, _poh(data)) < start_hours:
+                return None
+            result = status.get("string", "Unknown")
+            return Finished(result, _ata_scsi_passed(result))
         return None
+
+
+def _poh(data: dict) -> int | None:
+    return data.get("power_on_time", {}).get("hours")
 
 
 class ScsiReader(SelfTestReader):
@@ -136,7 +164,7 @@ class ScsiReader(SelfTestReader):
     def running_hours(self, data: dict) -> int | None:
         return data.get("scsi_self_test_0", {}).get("power_on_time", {}).get("hours")
 
-    def completed_at(self, data: dict, start_hours: int) -> Finished | None:
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
         entry = data.get("scsi_self_test_0", {})
         if entry.get("power_on_time", {}).get("hours") != start_hours:
             return None
@@ -182,7 +210,7 @@ class NvmeReader(SelfTestReader):
         table = self.log(data)
         return table[0].get("power_on_hours") if table else None
 
-    def completed_at(self, data: dict, start_hours: int) -> Finished | None:
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
         for entry in self.log(data):
             if entry.get("power_on_hours") == start_hours:
                 return self._finished(entry)

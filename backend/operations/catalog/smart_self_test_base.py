@@ -145,11 +145,12 @@ class SmartSelfTestOperation(OperationBase):
             data = smartctl.attributes_all(device, access_type)
 
         if isinstance(reader.status(data), Running):
-            # A real non-zero value that doesn't match means a different test is
-            # running; 0/None can't be verified but is accepted rather than
-            # failing a valid reattach (see SelfTestReader.running_hours).
+            # Stamped before our start means a different test is running. A later
+            # stamp is still ours (an Exos X16 stamps its running entry with the
+            # current hour), and 0/None can't be verified but is accepted rather
+            # than failing a valid reattach (see SelfTestReader.running_hours).
             current_poh = reader.running_hours(data)
-            if current_poh and current_poh != poh_expected:
+            if current_poh and current_poh < poh_expected:
                 raise ReattachFailed(
                     f"a different self-test is now in progress on {device} "
                     f"(expected start hours {poh_expected}, found {current_poh})"
@@ -159,7 +160,7 @@ class SmartSelfTestOperation(OperationBase):
             logger.info("reattached to in-progress self-test on %s", device)
             return self._poll_until_done(device, access_type, capture_start_hours=False)
 
-        finished = reader.completed_at(data, poh_expected)
+        finished = reader.completed_at(data, poh_expected, self.test_type)
         if finished is not None:
             logger.info("self-test on %s finished during downtime: %s", device, finished.result)
             return self._finalize(device, finished)

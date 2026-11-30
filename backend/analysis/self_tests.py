@@ -114,9 +114,14 @@ def build_self_tests(rows: list[dict], current_poh: int | None, recent: dict[str
 
 
 def _unwrap(protocol: str, hours: int, current_poh: int | None) -> int:
+    """SCSI logs the full count; ATA wraps (see unwrap_ata_hours)."""
+    return unwrap_ata_hours(hours, current_poh) if protocol == "ata" else hours
+
+
+def unwrap_ata_hours(hours: int, current_poh: int | None) -> int:
     """ATA logs keep the low 16 bits of the power-on hours, so past 65,535
     hours an entry's real hours are the latest value ≤ the drive's current
-    hours with those low bits. SCSI logs the full count."""
-    if protocol != "ata" or current_poh is None or current_poh < ATA_HOURS_WRAP:
+    hours with those low bits."""
+    if current_poh is None or current_poh < ATA_HOURS_WRAP:
         return hours
     return current_poh - (current_poh - hours) % ATA_HOURS_WRAP
