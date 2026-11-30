@@ -41,6 +41,8 @@ from database import db
 from notifications import Dispatcher, Severity
 from notifications import history as notify_history
 from notifications import sources as notify_sources
+from notifications import channels as notify_channels
+from notifications.channels import store as channel_store
 from settings import user_settings
 
 cfg.register("server.host",
@@ -83,8 +85,7 @@ job_registry = JobRegistry.from_config(
     is_locked=collector.is_drive_locked,
 )
 locator = Locator()
-# Channels come with step 3 of notifications; until then events are only logged.
-notifier = Dispatcher(channels=lambda: [])
+notifier = Dispatcher(channels=notify_channels.active)
 
 
 def _drive_state(guid: str):
@@ -685,6 +686,81 @@ def ack_notifications():
     if ids is not None and not (isinstance(ids, list) and all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
         return jsonify({"error": "'ids' must be a list of notification ids"}), 400
     return jsonify({"acked": db.ack_notifications(clock.now_iso(), ids)})
+
+
+def _channel_json(channel: dict, last: dict) -> dict:
+    row = last.get(channel["id"])
+    return {
+        **channel_store.redact(channel),
+        "last_delivery": None if row is None else {
+            "status": row["status"], "error": row["error"], "updated_at": row["updated_at"],
+            "notification_id": row["notification_id"],
+        },
+    }
+
+
+@app.route("/api/notifications/channels")
+def list_channels():
+    """The configured channels (secrets only as {"set": bool}), each with its
+    latest delivery, plus what the settings form needs: types and their
+    fields, event kinds, severities, and the config-file-only commands."""
+    last = db.get_last_deliveries()
+    return jsonify({
+        "channels": [_channel_json(c, last) for c in channel_store.load()],
+        "types": {t: {"fields": list(spec["fields"]), "secrets": sorted(spec["secrets"])}
+                  for t, spec in channel_store.TYPES.items()},
+        "kinds": notify_sources.KINDS,
+        "severities": [s.label for s in Severity],
+        "script_command": cfg.get("notifications.script_command") or None,
+        "sendmail_command": cfg.get("notifications.sendmail_command") or None,
+    })
+
+
+@app.route("/api/notifications/channels", methods=["POST"])
+def create_channel():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "send the channel's settings as a JSON object"}), 400
+    try:
+        channel = channel_store.create(body)
+    except channel_store.ChannelError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(_channel_json(channel, {})), 201
+
+
+@app.route("/api/notifications/channels/<channel_id>", methods=["PATCH"])
+def update_channel(channel_id):
+    """Change some of a channel's settings. A secret left out (or null) is
+    kept; "" clears it."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "send the changed settings as a JSON object"}), 400
+    try:
+        channel = channel_store.update(channel_id, body)
+    except channel_store.ChannelError as e:
+        return jsonify({"error": str(e)}), 400
+    if channel is None:
+        return jsonify({"error": "no such channel"}), 404
+    return jsonify(_channel_json(channel, db.get_last_deliveries()))
+
+
+@app.route("/api/notifications/channels/<channel_id>", methods=["DELETE"])
+def delete_channel(channel_id):
+    if not channel_store.delete(channel_id):
+        return jsonify({"error": "no such channel"}), 404
+    return jsonify({"deleted": channel_id})
+
+
+@app.route("/api/notifications/channels/<channel_id>/test", methods=["POST"])
+def test_channel(channel_id):
+    """Send a sample notification to the channel now, enabled or not, and
+    say how it went: {"ok": true} or {"ok": false, "error": "..."}. Not
+    stored in the log, not retried."""
+    try:
+        error = notify_channels.send_test(channel_id)
+    except KeyError:
+        return jsonify({"error": "no such channel"}), 404
+    return jsonify({"ok": error is None, "error": error})
 
 
 @app.route("/api/jobs/latest")

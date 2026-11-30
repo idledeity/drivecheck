@@ -776,7 +776,7 @@ NVMe self-test logs aren't parsed yet (no real output to test against).
 ### Notifications
 `backend/notifications/`. No third-party services needed: channels are
 standard-library only (log, script, email via sendmail or SMTP, webhook with
-ntfy / Gotify presets — channels not built yet).
+ntfy / Gotify presets).
 - `model.py`: `Event` (kind, `Severity`, title, body, drive, `key`, facts,
   `resolves`) → stored as a `Notification`. Severities, syslog-ordered:
   info (cleared, drive appeared) < notice (task / batch finished) < warning
@@ -819,6 +819,30 @@ ntfy / Gotify presets — channels not built yet).
   started", info, with `JobRegistry.recover()`'s counts). Titles start with
   the drive's label, else model + serial tail; bodies end with a "Drive:"
   line; facts carry the drive's identity.
+- Channels, `channels/`: settings in `<data dir>/notification_channels.json`
+  (`store.py`; 0600, since it holds secrets; cfg can't hold lists of dicts).
+  Each: id, type, name, enabled, min_severity (default warning), kinds (null
+  = every kind), plus its type's fields (`store.TYPES`). Secrets
+  (`smtp_password`, `token`) are never served: `{"set": bool}` in their
+  place; on PATCH a secret left out / null / echoed keeps its value, ""
+  clears it. Types: `log` (syslog, facility daemon, tag drivecheck, matching
+  priority), `script` (runs `notifications.script_command`, no shell, JSON on
+  stdin + `DRIVECHECK_*` env, 30 s, non-zero exit = failed with stderr's
+  tail), `email` (mode `sendmail` pipes to `notifications.sendmail_command`,
+  default `/usr/sbin/sendmail -t -oi`; mode `smtp` via smtplib, starttls / tls
+  / none, optional login), `webhook` (preset `json` = the API's notification
+  dict + text + link, Bearer token; `ntfy` = JSON publish to the server root
+  with the topic from the url, priority 1–5 + tags + click; `gotify` =
+  `<url>/message`, X-Gotify-Key, priority 2/4/6/8). **Both commands are
+  `file_only` cfg** — the backend runs as root, so nothing the UI can set
+  may choose what it runs. `format.py`: subject `[DriveCheck] SEVERITY:
+  title`, body + "When: … UTC" + link (`notifications.public_url`).
+  `channels.active()` feeds the Dispatcher; `send_test()` sends
+  `format.sample()` (not stored, not retried, ignores filters).
+- Channel API: `GET /api/notifications/channels` (channels + each one's
+  `last_delivery`, `types`, `kinds`, `severities`, `script_command`,
+  `sendmail_command`), `POST` (create, 201), `PATCH /<id>`, `DELETE /<id>`,
+  `POST /<id>/test` → `{"ok", "error"}`.
 - Pruned with the history window, except a key's open row.
 - API: `GET /api/notifications` (`limit`, `before` id, `guid`,
   `min_severity`; returns `notifications` + `unacked` per severity),

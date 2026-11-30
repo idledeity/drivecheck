@@ -1352,3 +1352,15 @@ def get_notify_states_with_prefix(prefix: str) -> list[tuple[str, str]]:
             "SELECT key, value_json FROM notify_state WHERE key LIKE ? ESCAPE '\\' ORDER BY key",
             (escaped + "%",),
         ).fetchall()
+
+
+def get_last_deliveries() -> dict[str, sqlite3.Row]:
+    """Each channel's most recently updated delivery row, by channel id."""
+    with _connection() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT d.* FROM notification_deliveries d"
+            " JOIN (SELECT channel_id, MAX(updated_at) AS latest FROM notification_deliveries GROUP BY channel_id) m"
+            "   ON d.channel_id = m.channel_id AND d.updated_at = m.latest"
+        ).fetchall()
+    return {r["channel_id"]: r for r in rows}
