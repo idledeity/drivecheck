@@ -3,6 +3,7 @@ import functools
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -1086,16 +1087,36 @@ def patch_config():
     return jsonify({"restart_required": restart_required})
 
 
+def _stop_services() -> None:
+    """Stop the collector, job registry and notifier, each on its own so one
+    failing doesn't keep the others running. Running jobs are left running on
+    the drives, to be reattached at the next start."""
+    for name, stop in (("collector", collector.stop), ("job registry", job_registry.shutdown),
+                       ("notifier", notifier.stop)):
+        try:
+            stop()
+        except Exception:
+            logger.exception("error stopping %s", name)
+
+
+def _exit_process(code: int = 0) -> None:
+    """Stop the services and hard-exit. A normal exit would wait on the job
+    pool's worker threads: they aren't daemons, and one polling a long
+    self-test doesn't return for hours (concurrent.futures joins them before
+    atexit runs, so the process hangs with the collector ticking into a shut
+    pool). Same exit as _restart_process, so jobs reattach the same way."""
+    _stop_services()
+    logging.shutdown()  # os._exit skips the flush
+    os._exit(code)
+
+
+def _raise_interrupt(_signum, _frame):
+    raise KeyboardInterrupt
+
+
 def _restart_process():
     logger.info("restarting: spawning a new backend process")
-    try:
-        collector.stop()
-    except Exception:
-        logger.exception("error stopping collector during restart")
-    try:
-        job_registry.shutdown()
-    except Exception:
-        logger.exception("error shutting down job registry during restart")
+    _stop_services()
     if _server is not None:
         try:
             _server.socket.close()
@@ -1106,8 +1127,8 @@ def _restart_process():
     # and a clean fd table, which avoids a debugpy "already being debugged"
     # warning on the second and subsequent restarts (os.execv reuses the PID
     # so inherited debugpy fds accumulate across restarts and confuse the
-    # debug adapter).  os._exit skips atexit so collector/job_registry aren't
-    # double-stopped.
+    # debug adapter).  os._exit skips atexit so the services aren't
+    # double-stopped, and doesn't wait on job threads (see _exit_process).
     subprocess.Popen([sys.executable] + sys.argv)
     os._exit(0)
 
@@ -1195,4 +1216,16 @@ if __name__ == "__main__":
     else:
         _server = make_server(host, port, app, threaded=True, ssl_context=ssl_context)
         logger.info("serving on %s://%s:%d", scheme, host, port)
-        _server.serve_forever()
+        # SIGTERM (systemctl stop, kill) shuts down the same way as Ctrl-C.
+        signal.signal(signal.SIGTERM, _raise_interrupt)
+        # Werkzeug's serve_forever returns on KeyboardInterrupt rather than raising.
+        exit_code = 0
+        try:
+            _server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        except Exception:
+            logger.exception("server stopped unexpectedly")
+            exit_code = 1
+        logger.info("shutting down")
+        _exit_process(exit_code)
