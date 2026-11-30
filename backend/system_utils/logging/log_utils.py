@@ -10,9 +10,9 @@ import logging
 import os
 import re
 import subprocess
-from pathlib import Path
 
 from settings import cfg
+from system_utils import paths
 from system_utils.logging.logger import LogLevel
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ def read_log_lines(max_lines: int | None = None) -> list[str] | None:
     log_path = cfg.get("logging.file")
     if log_path:
         try:
-            lines = Path(log_path).read_text(encoding="utf-8").splitlines()
+            lines = paths.project_path(log_path).read_text(encoding="utf-8").splitlines()
             logger.debug("read %d log line(s) from %s", len(lines), log_path)
             return lines[-max_lines:] if max_lines is not None else lines
         except FileNotFoundError:

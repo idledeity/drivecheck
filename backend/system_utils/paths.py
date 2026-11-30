@@ -24,4 +24,11 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 def data_dir() -> Path:
     """The configured data directory, resolved to an absolute path."""
-    return (_PROJECT_ROOT / cfg.get("data.dir")).resolve()
+    return project_path(cfg.get("data.dir"))
+
+
+def project_path(path: str) -> Path:
+    """A configured path, absolute: relative ones are from the project root,
+    not the working directory, so the backend finds the same files wherever
+    it's started from."""
+    return (_PROJECT_ROOT / Path(path).expanduser()).resolve()

@@ -19,6 +19,7 @@ import logging
 from pathlib import Path
 
 from settings import cfg
+from system_utils import paths
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +142,8 @@ def setup(level: str, file_path: str | None) -> None:
     root.addHandler(stderr)
 
     if file_path:
-        Path(file_path).parent.mkdir(parents=True, exist_ok=True)
+        file_path = paths.project_path(file_path)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
         fh = logging.FileHandler(file_path, encoding="utf-8")
         fh.setFormatter(formatter)
         root.addHandler(fh)
