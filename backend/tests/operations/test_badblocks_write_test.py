@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from drives.drive_models import DriveContext, DriveDescriptor
+from drives.drive_models import DriveContext, DriveDescriptor, DriveTraits
 from operations import logged_process
 from operations.catalog import badblocks_write_test
 from operations.catalog.badblocks_write_test import (
@@ -19,7 +19,7 @@ from operations.catalog.badblocks_write_test import (
     _read_badblocks_outcome,
     _summarize_badblocks_log,
 )
-from operations.operation import ReattachFailed
+from operations.operation import ParamError, ReattachFailed
 
 DEVICE = "/dev/sdz"
 
@@ -177,7 +177,8 @@ def test_killed_mid_pass_during_downtime_stays_interrupted(tmp_path):
 # A real badblocks run on a small file
 # ---------------------------------------------------------------------------
 
-def test_real_badblocks_run_on_a_clean_file_passes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("patterns", ["standard", "random"])
+def test_real_badblocks_run_on_a_clean_file_passes(tmp_path, monkeypatch, patterns):
     # Catches command-line problems the canned logs can't: before -v was added,
     # badblocks never printed its pass summary and a clean drive failed.
     monkeypatch.setattr(logged_process, "is_device_mounted", lambda _d: False)
@@ -191,7 +192,7 @@ def test_real_badblocks_run_on_a_clean_file_passes(tmp_path, monkeypatch):
     previous = signal.signal(signal.SIGALRM, _timeout)
     signal.alarm(30)
     try:
-        result = BadblocksWriteTestOperation().run(context, _PARAMS)
+        result = BadblocksWriteTestOperation().run(context, _PARAMS | {"patterns": patterns})
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
@@ -324,3 +325,176 @@ def test_summary_keeps_error_lines(tmp_path):
     lines = list(_summarize_badblocks_log(_write_log(tmp_path, log)))
     assert "badblocks: Input/output error during test data write, block 1234" in lines
     assert lines[-1] == "Pass completed, 1 bad blocks found. (0/0/1 errors)"
+
+
+# ---------------------------------------------------------------------------
+# One random pattern (-t random) — fed a real log of
+# `badblocks -w -s -v -b 4096 -c 1024 -p 1 -t random` on a 300 MB file, slowed
+# (SIGSTOP/SIGCONT) so progress lines appear
+# ---------------------------------------------------------------------------
+
+REAL_RANDOM_LOG = (Path(__file__).parent / "fixtures" / "badblocks_w_s_v_t_random_one_clean_pass.log").read_bytes()
+_RANDOM_PARAMS = {"patterns": "random", "block_size": 4096, "passes": 1, "max_bad_blocks": 0}
+
+
+def _random_op() -> BadblocksWriteTestOperation:
+    op = BadblocksWriteTestOperation()
+    op._configure(_CONTEXT, _RANDOM_PARAMS)
+    return op
+
+
+def test_random_progress_has_two_phases_per_pass():
+    op = _random_op()
+    seen = _progress_while_feeding(op, REAL_RANDOM_LOG, chunk_size=40)
+    assert seen == sorted(seen), "progress went backwards"
+    assert op._phases_started == 2
+    assert seen[-1] == round((100 + 92.0) / 2, 1)  # read-back's last update: 92.00%
+
+
+def test_random_progress_message_names_the_random_pattern():
+    op = _random_op()
+    write_phase = REAL_RANDOM_LOG[:REAL_RANDOM_LOG.index(b"50.67% done") + len(b"50.67% done")]
+    op._on_log_bytes(write_phase)
+    assert op._message == "pass 1/1 · random write · 50.7%"
+    assert op._percent == round(50.67 / 2, 1)
+
+
+def test_random_clean_pass_passes(tmp_path):
+    op = _reattached(_write_log(tmp_path, REAL_RANDOM_LOG))
+    op._configure(_CONTEXT, _RANDOM_PARAMS)
+    assert op._watch_and_wait() == {"device": DEVICE, "bad_blocks": 0, "passes": 1}
+
+
+def test_random_summary_collapses_both_phases(tmp_path):
+    lines = list(_summarize_badblocks_log(_write_log(tmp_path, REAL_RANDOM_LOG)))
+    assert lines[2:] == [
+        "Testing with random pattern: 76.00% done, 0:07 elapsed. (0/0/0 errors) … done",
+        "Reading and comparing: 92.00% done, 0:12 elapsed. (0/0/0 errors) … done",
+        "Pass completed, 0 bad blocks found. (0/0/0 errors)",
+    ]
+
+
+@pytest.mark.parametrize("patterns, full_drive_passes", [("standard", 8), ("random", 2)])
+def test_surface_bytes_follow_the_patterns(patterns, full_drive_passes):
+    context = DriveContext(guid="g", descriptor=_CONTEXT.descriptor, traits=DriveTraits(capacity_bytes=1000))
+    params = {"patterns": patterns, "block_size": 4096, "passes": 2, "max_bad_blocks": 0}
+    assert BadblocksWriteTestOperation.surface_bytes(context, params) == 1000 * full_drive_passes * 2
+    assert BadblocksWriteTestOperation.bytes_moved({"passes": 2}, params, 1000) == 1000 * full_drive_passes * 2
+
+
+def test_jobs_from_before_the_patterns_option_count_four_patterns():
+    assert BadblocksWriteTestOperation.bytes_moved({"passes": 1}, {"block_size": 4096, "passes": 1}, 1000) == 8000
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+def _command(monkeypatch, **params):
+    monkeypatch.setattr(badblocks_write_test, "_find_badblocks", lambda: "badblocks")
+    op = BadblocksWriteTestOperation()
+    merged = {"patterns": "standard", "block_size": 4096, "passes": 1, "max_bad_blocks": 0} | params
+    op._configure(_CONTEXT, merged)
+    return op._build_command(_CONTEXT, merged)
+
+
+def test_command_defaults_to_badblocks_own_patterns_and_no_limit(monkeypatch):
+    assert _command(monkeypatch) == ["badblocks", "-w", "-s", "-v", "-b", "4096", "-c", "1024", "-p", "1", DEVICE]
+
+
+def test_command_with_random_pattern_and_limit(monkeypatch):
+    cmd = _command(monkeypatch, patterns="random", max_bad_blocks=64)
+    assert cmd[-5:] == ["-t", "random", "-e", "64", DEVICE]
+
+
+# ---------------------------------------------------------------------------
+# Stop after N bad blocks (-e). The abort line is badblocks' own text from
+# e2fsprogs 1.47.2 misc/badblocks.c; it can't be produced on a file, which has
+# no bad blocks. After it, the cut-short pass still prints its summary.
+# ---------------------------------------------------------------------------
+
+_ABORT = b"Too many bad blocks, aborting test\n"
+_LIMIT_PASS = (HEADER + _pattern("0xaa")[:300] + _ABORT
+               + b"Pass completed, 64 bad blocks found. (0/64/0 errors)\n")
+
+
+def _limited(op: BadblocksWriteTestOperation, limit: int = 64) -> list[int]:
+    op._configure(_CONTEXT, {"block_size": 4096, "passes": 1, "max_bad_blocks": limit})
+    stops = []
+    op._terminate = lambda: stops.append(1)
+    return stops
+
+
+def test_limit_stops_badblocks_once_the_cut_short_pass_ends():
+    op = BadblocksWriteTestOperation()
+    stops = _limited(op)
+    op._on_log_bytes(HEADER + _pattern("0xaa")[:300] + _ABORT)
+    assert stops == []          # its summary is still to come
+    op._on_log_bytes(b"Pass completed, 64 bad blocks found. (0/64/0 errors)\n")
+    assert stops == [1]
+    op._on_log_bytes(_pattern("0xaa"))   # the repeat pass, if it got going
+    assert stops == [1]
+
+
+def test_limit_found_split_across_chunks():
+    op = BadblocksWriteTestOperation()
+    stops = _limited(op)
+    for i in range(0, len(_LIMIT_PASS), 5):
+        op._on_log_bytes(_LIMIT_PASS[i:i + 5])
+    assert stops == [1]
+
+
+def test_stopped_at_limit_fails_naming_the_limit_despite_sigterm_exit(tmp_path):
+    op = _reattached(_write_log(tmp_path, _LIMIT_PASS))
+    _limited(op)
+    op._on_log_bytes(_LIMIT_PASS)
+    with pytest.raises(RuntimeError, match="64 bad block.*stopped at the limit of 64"):
+        op._verdict(-signal.SIGTERM)
+    assert op.get_progress().message == "Stopped — 64 bad block(s) found"
+
+
+def test_reattach_after_the_limit_stops_a_repeat_pass_still_running(tmp_path, monkeypatch):
+    # The limit's pass ended before the restart; badblocks went on to repeat
+    # it. Replaying the log can't stop it (no pid yet), so following it must.
+    path = _write_log(tmp_path, _LIMIT_PASS + _pattern("0xaa")[:300])
+    op = BadblocksWriteTestOperation()
+    stops = _limited(op)
+    op._log_path = path
+    op._restore_reattach_data({})
+    assert op._stopped_at_limit
+    stops.clear()
+    followed = []
+    monkeypatch.setattr(logged_process.LoggedProcessOperation, "_watch_and_wait",
+                        lambda self, start_offset=0, startup_timeout=None: followed.append(list(stops)))
+    op._watch_and_wait(start_offset=len(_LIMIT_PASS))
+    assert followed == [[1]]   # stopped before following the log
+
+
+# ---------------------------------------------------------------------------
+# Block size against the drive (check_params)
+# ---------------------------------------------------------------------------
+
+def _sized(capacity: int | None, logical: int = 512) -> DriveContext:
+    return DriveContext(guid="g", descriptor=_CONTEXT.descriptor, block_device="sdz",
+                        traits=DriveTraits(capacity_bytes=capacity, logical_block_size=logical))
+
+
+@pytest.mark.parametrize("capacity, logical, block_size", [
+    (14 * 10**12, 512, 4096),        # Exos X16: 3.4e9 blocks, fits
+    (20 * 10**12, 512, 8192),
+    (None, 512, 4096),               # capacity unknown: nothing to check
+])
+def test_block_size_that_fits_is_accepted(capacity, logical, block_size):
+    BadblocksWriteTestOperation.check_params(_sized(capacity, logical), {"block_size": block_size})
+
+
+@pytest.mark.parametrize("capacity, logical, block_size, message", [
+    (20 * 10**12, 512, 4096, "/dev/sdz (20.0 TB) needs 8192 or larger"),
+    (8 * 10**12, 4096, 512, "needs 4096 or larger"),       # 4Kn: never below a sector
+    (500 * 10**12, 512, 65536, "too many blocks for badblocks even at 65536"),
+])
+def test_block_size_too_small_for_the_drive_is_refused(capacity, logical, block_size, message):
+    with pytest.raises(ParamError) as exc:
+        BadblocksWriteTestOperation.check_params(_sized(capacity, logical), {"block_size": block_size})
+    assert exc.value.field == "block_size"
+    assert message in exc.value.message

@@ -9,7 +9,8 @@ from operations import operation_registry
 from recipes import recipe_registry
 from recipes.catalog.debug.debug_batch import DebugBatchRecipe
 from recipes.catalog.debug.debug_destructive_batch import DebugDestructiveBatchRecipe
-from recipes.catalog.destructive_stress_test import DestructiveStressTestRecipe, badblocks_block_size
+from operations.catalog.badblocks_write_test import smallest_block_size
+from recipes.catalog.destructive_stress_test import DestructiveStressTestRecipe
 from recipes.catalog.initial_scan import InitialScanRecipe
 from recipes.checks import NoIncrease
 from recipes.recipe import Check, DriveExcluded, Step, plan_for_drive
@@ -82,13 +83,14 @@ def test_initial_scan_checks_every_step_for_new_remaps_when_asked(operations):
 # --- Destructive stress test ---
 
 def test_stress_test_runs_short_badblocks_long_with_the_drives_block_size(operations):
-    planned = _plan(DestructiveStressTestRecipe, _drive(capacity_bytes=20 * TB), operations, passes=2)
+    planned = _plan(DestructiveStressTestRecipe, _drive(capacity_bytes=20 * TB), operations,
+                    patterns="random", passes=2, max_bad_blocks=64)
     assert _steps(planned) == [
         ("smart_self_test_short", True),
         ("badblocks_write_test", True),
         ("smart_self_test_long", True),
     ]
-    assert planned[1].params == {"block_size": 8192, "passes": 2}
+    assert planned[1].params == {"patterns": "random", "block_size": 8192, "passes": 2, "max_bad_blocks": 64}
 
 
 def test_stress_test_is_marked_destructive():
@@ -116,8 +118,8 @@ def test_stress_test_adds_no_checks_by_default(operations):
     (None, 512, 4096),              # capacity unknown
     (8 * TB, None, 4096),           # block size unknown
 ])
-def test_badblocks_block_size(capacity, logical, expected):
-    assert badblocks_block_size(_drive(capacity_bytes=capacity, logical_block_size=logical)) == expected
+def test_smallest_block_size(capacity, logical, expected):
+    assert smallest_block_size(_drive(capacity_bytes=capacity, logical_block_size=logical)) == expected
 
 
 # --- NoIncrease ---

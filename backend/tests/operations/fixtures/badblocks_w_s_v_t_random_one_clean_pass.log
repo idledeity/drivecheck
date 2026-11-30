@@ -1,0 +1,5 @@
+Checking for bad blocks in read-write mode
+From block 0 to 76799
+Testing with random pattern:   0.00% done, 0:04 elapsed. (0/0/0 errors) 22.67% done, 0:05 elapsed. (0/0/0 errors) 50.67% done, 0:06 elapsed. (0/0/0 errors) 76.00% done, 0:07 elapsed. (0/0/0 errors)done                                                 
+Reading and comparing:   0.00% done, 0:08 elapsed. (0/0/0 errors) 25.33% done, 0:09 elapsed. (0/0/0 errors) 44.00% done, 0:10 elapsed. (0/0/0 errors) 70.67% done, 0:11 elapsed. (0/0/0 errors) 92.00% done, 0:12 elapsed. (0/0/0 errors)done                                                 
+Pass completed, 0 bad blocks found. (0/0/0 errors)

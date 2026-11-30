@@ -160,6 +160,12 @@ class JobRegistry:
         # Raises ParamError before anything is queued: specs are the contract,
         # not just UI hints, since these values reach the command line.
         merged_params = validate_params(op_cls.params, params)
+        # Then against each drive (e.g. its size), so one unfit drive refuses
+        # the whole request rather than leaving it half queued.
+        for guid in guids:
+            context = self._get_context(guid)
+            if context is not None and op_cls.supports(context):
+                op_cls.check_params(context, merged_params)
 
         created: list[Job] = []
         with self._lock:

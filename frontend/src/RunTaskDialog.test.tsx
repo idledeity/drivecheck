@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RunTaskDialog from './RunTaskDialog'
 import { JobsContext } from './jobsContext'
@@ -10,6 +10,14 @@ const READ_TEST: OperationInfo = {
 }
 const SECURE_ERASE: OperationInfo = {
   key: 'secure_erase', name: 'Secure Erase (shred)', category: 'Maintenance', tool: 'shred', destructive: true, params: [],
+}
+
+const BADBLOCKS: OperationInfo = {
+  key: 'badblocks_write_test', name: 'Bad Block Scan (badblocks)', category: 'Scan', tool: 'badblocks', destructive: false,
+  params: [{
+    name: 'patterns', label: 'Patterns', type: 'choice', default: 'standard', min: null, max: null,
+    options: [{ value: 'standard', label: 'Four patterns' }, { value: 'random', label: 'One random pattern' }],
+  }],
 }
 
 beforeEach(() => { vi.stubGlobal('fetch', vi.fn()) })
@@ -40,6 +48,16 @@ describe('RunTaskDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run' }))
     expect(runOperation).toHaveBeenCalledWith(['d1'], 'dd_read_test', {})
     await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
+  it('offers a choice param as its labelled options and runs with the picked value', async () => {
+    const { runOperation } = await setup([BADBLOCKS])
+    const select = screen.getByRole('combobox', { name: 'Patterns' })
+    expect(select).toHaveValue('standard')
+    expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual(['Four patterns', 'One random pattern'])
+    fireEvent.change(select, { target: { value: 'random' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+    expect(runOperation).toHaveBeenCalledWith(['d1'], 'badblocks_write_test', { patterns: 'random' })
   })
 
   it('stays open with the reason when the run is refused', async () => {

@@ -39,6 +39,17 @@ export function ParamInput({ spec, value, error, onChange }: { spec: ParamSpec; 
     )
   }
 
+  if (spec.type === "choice") {
+    return (
+      <label className="rt-param">
+        <span className="rt-param-label">{spec.label}<ParamTooltip spec={spec} /></span>
+        <select value={String(value)} onChange={e => onChange(e.target.value)}>
+          {(spec.options ?? []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </label>
+    )
+  }
+
   return (
     <label className="rt-param">
       <span className="rt-param-label">{spec.label}<ParamTooltip spec={spec} /></span>

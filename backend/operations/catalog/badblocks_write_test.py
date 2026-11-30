@@ -27,6 +27,16 @@ Real -w -s -v output (e2fsprogs; \\b-overwritten progress shown as "|"):
     Reading and comparing:   0.00% done, 0:06 elapsed. (0/0/0 errors)| 50.67% done, ...|done
     ... the same for 0x55, 0xff, 0x00 (8 phases per pass, each 0-100%) ...
     Pass completed, 0 bad blocks found. (0/0/0 errors)
+With -t random there is one pattern, so 2 phases per pass, and its write
+phase reads "Testing with random pattern:".
+
+-p N is not a pass count: badblocks repeats the whole test until N passes in
+a row find no new bad blocks, so on a clean drive it runs exactly N passes.
+
+-e N ("Too many bad blocks, aborting test") only cuts the current pass
+short: the pass still ends with its summary, and since it found bad blocks
+-p starts another (e2fsprogs 1.47.2 misc/badblocks.c). So once the limit is
+hit, this operation stops badblocks itself after that pass's summary.
 """
 
 import logging
@@ -37,23 +47,53 @@ from pathlib import Path
 
 from drives.drive_models import DriveContext
 from operations.logged_process import LoggedProcessOperation
-from operations.operation import ParamSpec
+from operations.operation import ParamError, ParamOption, ParamSpec, format_bytes
 
 logger = logging.getLogger(__name__)
 
 # Progress events, in the order badblocks prints them. Each pass has 8 phases
 # (write + read/compare for each of 4 patterns) and each phase counts 0-100%.
 _PROGRESS_EVENT_RE = re.compile(
-    rb"Testing with pattern (?P<pattern>0x[0-9a-fA-F]+):"   # write phase starts
+    rb"Testing with (?:pattern (?P<pattern>0x[0-9a-fA-F]+)|(?P<random>random) pattern):"  # write phase starts
     rb"|(?P<readback>Reading and comparing:)"               # read/compare phase starts
     rb"|(?P<pct>\d+\.\d+)% done"                            # progress within the phase
+    rb"|(?P<limit>Too many bad blocks, aborting test)"       # -e limit reached
+    rb"|(?P<passdone>Pass completed,)"                       # a pass's summary line
 )
 # Matches "Pass completed, N bad blocks found." on stderr at end of each pass
 _DONE_RE = re.compile(rb"Pass completed,\s+(\d+) bad block")
 
-_PHASES_PER_PASS = 8  # 4 patterns × (write + read/compare)
 # Longest event text; a chunk tail this long may hold an event split across reads.
 _EVENT_CARRY_BYTES = 64
+
+# The "patterns" param: badblocks' four default patterns, or one random one.
+_PATTERNS_STANDARD = "standard"
+_PATTERNS_RANDOM = "random"
+_PATTERN_COUNT = {_PATTERNS_STANDARD: 4, _PATTERNS_RANDOM: 1}
+
+
+def _pattern_count(params: dict) -> int:
+    """Patterns per pass. Jobs from before the option ran the four defaults."""
+    return _PATTERN_COUNT[params.get("patterns", _PATTERNS_STANDARD)]
+
+
+# badblocks counts blocks in 32 bits, so a drive must have fewer than 2^32
+# blocks at the chosen size: 4096-byte blocks cover drives up to ~17.6 TB.
+_MAX_BLOCKS = 2**32
+_MIN_BLOCK_SIZE = 4096      # a 4K-sector drive must not be tested in smaller blocks
+_MAX_BLOCK_SIZE = 65536     # the block_size param's own limit
+
+
+def smallest_block_size(context: DriveContext) -> int:
+    """The smallest block size badblocks can use on this drive: 4096 (or the
+    drive's logical block size, if larger), doubled until the drive has fewer
+    than 2^32 blocks. 4096 if the capacity isn't known."""
+    size = max(_MIN_BLOCK_SIZE, context.traits.logical_block_size or 0)
+    capacity = context.traits.capacity_bytes
+    if capacity:
+        while capacity // size >= _MAX_BLOCKS and size < _MAX_BLOCK_SIZE:
+            size *= 2
+    return size
 
 _SBIN_PATH = "/usr/sbin:/usr/local/sbin:/sbin"
 
@@ -162,15 +202,25 @@ class BadblocksWriteTestOperation(LoggedProcessOperation):
     program = "badblocks"
     destructive = True
     params = [
-        ParamSpec(name="block_size", label="Block size (bytes)",  type="number",  default=4096, min=512, max=65536,
-                  tooltip="Block size badblocks tests in (-b). Match the drive's physical sector size (often 4096) for accurate bad-block numbers; larger sizes are also needed on very large drives, where badblocks can't count that many small blocks."),
-        ParamSpec(name="passes",     label="Write/read passes",   type="number",  default=1, min=1, max=4,
-                  tooltip="How many times to repeat the full test (-p). Each pass writes and reads back four patterns (0xaa, 0x55, 0xff, 0x00) over the whole drive, so a pass takes roughly eight full-drive passes of time."),
+        ParamSpec(name="patterns",   label="Patterns",            type="choice",  default=_PATTERNS_STANDARD,
+                  options=[ParamOption(_PATTERNS_STANDARD, "Four patterns (0xaa, 0x55, 0xff, 0x00)"),
+                           ParamOption(_PATTERNS_RANDOM, "One random pattern")],
+                  tooltip="What badblocks writes and reads back over the whole drive (-t). Four patterns take about eight full-drive passes of time per pass; one random pattern takes two, and still checks every block can be written and read back."),
+        ParamSpec(name="block_size", label="Block size (bytes)",  type="number",  default=4096, min=512, max=_MAX_BLOCK_SIZE,
+                  tooltip="Block size badblocks tests in (-b). Match the drive's physical sector size (often 4096) for accurate bad-block numbers. badblocks can't count 2^32 or more blocks, so drives over about 17.6 TB need 8192 or larger; a size that's too small for a drive is refused."),
+        ParamSpec(name="passes",     label="Clean passes required", type="number", default=1, min=1, max=4,
+                  tooltip="badblocks repeats the whole test until this many passes in a row find no new bad blocks (-p). On a healthy drive that's exactly this many passes; each pass that finds bad blocks adds another."),
+        ParamSpec(name="max_bad_blocks", label="Stop after bad blocks", type="number", default=0, min=0, max=1_000_000,
+                  tooltip="Stop the test once this many bad blocks are found (-e), instead of finishing the pass and repeating it. A drive with this many is failing either way. 0 never stops early."),
     ]
 
     def __init__(self):
         super().__init__()
         self._passes = 1
+        self._phases_per_pass = 2 * _PATTERN_COUNT[_PATTERNS_STANDARD]
+        self._max_bad_blocks = 0
+        self._limit_hit = False         # badblocks printed "Too many bad blocks"
+        self._stopped_at_limit = False  # ...and its pass ended, so it was told to stop
         self._phases_started = 0
         self._phase_pct = 0.0
         self._phase_label = ""      # e.g. "0x55 write" | "0x55 read-back"
@@ -182,23 +232,36 @@ class BadblocksWriteTestOperation(LoggedProcessOperation):
         passes = result["passes"]
         return f"No bad blocks found in {passes} pass{'es' if passes != 1 else ''}"
 
-    # Each pass writes and reads back four patterns over the whole drive.
-    _SURFACE_PASSES_PER_PASS = 8
-
+    # Each pass writes and reads back each pattern over the whole drive.
     @classmethod
     def surface_bytes(cls, context: DriveContext, params: dict) -> int | None:
         capacity = context.traits.capacity_bytes
-        return capacity * cls._SURFACE_PASSES_PER_PASS * int(params["passes"]) if capacity else None
+        return capacity * 2 * _pattern_count(params) * int(params["passes"]) if capacity else None
 
     @classmethod
     def bytes_moved(cls, result: dict, params: dict, capacity: int | None) -> int | None:
-        return capacity * cls._SURFACE_PASSES_PER_PASS * int(result["passes"]) if capacity else None
+        return capacity * 2 * _pattern_count(params) * int(result["passes"]) if capacity else None
+
+    @classmethod
+    def check_params(cls, context: DriveContext, params: dict) -> None:
+        block_size = int(params["block_size"])
+        smallest = smallest_block_size(context)
+        capacity = context.traits.capacity_bytes
+        drive = context.block_device_path or context.guid
+        if capacity:
+            drive += f" ({format_bytes(capacity)})"
+        if capacity and capacity // smallest >= _MAX_BLOCKS:
+            raise ParamError("block_size", f"{drive} has too many blocks for badblocks even at {smallest}")
+        if block_size < smallest:
+            raise ParamError("block_size", f"{drive} needs {smallest} or larger")
 
     def _configure(self, context: DriveContext, params: dict) -> None:
         self._passes = int(params["passes"])
+        self._phases_per_pass = 2 * _pattern_count(params)
+        self._max_bad_blocks = int(params.get("max_bad_blocks", 0))
 
     def _build_command(self, context: DriveContext, params: dict) -> list[str]:
-        return [
+        cmd = [
             _find_badblocks(),
             "-w",
             "-s",
@@ -206,8 +269,12 @@ class BadblocksWriteTestOperation(LoggedProcessOperation):
             "-b", str(int(params["block_size"])),
             "-c", "1024",
             "-p", str(self._passes),
-            context.block_device_path,
         ]
+        if params.get("patterns", _PATTERNS_STANDARD) == _PATTERNS_RANDOM:
+            cmd += ["-t", "random"]
+        if self._max_bad_blocks:
+            cmd += ["-e", str(self._max_bad_blocks)]
+        return cmd + [context.block_device_path]
 
     def _on_log_bytes(self, chunk: bytes) -> None:
         """Track the current phase and its percentage from badblocks' progress output.
@@ -219,16 +286,30 @@ class BadblocksWriteTestOperation(LoggedProcessOperation):
         last_end = 0
         for m in _PROGRESS_EVENT_RE.finditer(buf):
             last_end = m.end()
-            if m.group("pattern"):
-                self._current_pattern = m.group("pattern").decode("ascii")
+            if m.group("pattern") or m.group("random"):
+                self._current_pattern = (m.group("pattern") or m.group("random")).decode("ascii")
                 self._start_phase("write")
             elif m.group("readback"):
                 self._start_phase("read-back")
-            else:
+            elif m.group("pct"):
                 self._phase_pct = float(m.group("pct"))
+            elif m.group("limit"):
+                self._limit_hit = True
+            elif self._limit_hit and not self._stopped_at_limit:
+                # The cut-short pass has printed its summary; without this,
+                # -p would start the test over.
+                self._stopped_at_limit = True
+                self._terminate()
         self._progress_carry = buf[max(last_end, len(buf) - _EVENT_CARRY_BYTES):]
         if self._phases_started:
             self._update_progress()
+
+    def _watch_and_wait(self, start_offset: int = 0, startup_timeout: float | None = None) -> dict:
+        # A reattach rebuilt state from the log: if the limit's pass had already
+        # ended before the restart, badblocks may have gone on to repeat it.
+        if self._stopped_at_limit:
+            self._terminate()
+        return super()._watch_and_wait(start_offset, startup_timeout)
 
     def _start_phase(self, kind: str) -> None:
         self._phases_started += 1
@@ -237,11 +318,11 @@ class BadblocksWriteTestOperation(LoggedProcessOperation):
 
     def _update_progress(self) -> None:
         phases_done = self._phases_started - 1
-        total_phases = self._passes * _PHASES_PER_PASS
+        total_phases = self._passes * self._phases_per_pass
         # Capped below 100 until the verdict: badblocks repeats passes after
         # finding bad blocks (-p), so it can run past the requested count.
         self._percent = round(min(99.0, (phases_done * 100 + self._phase_pct) / total_phases), 1)
-        current_pass = phases_done // _PHASES_PER_PASS + 1
+        current_pass = phases_done // self._phases_per_pass + 1
         pass_label = (
             f"pass {current_pass}/{self._passes}" if current_pass <= self._passes
             else f"pass {current_pass} (repeat after bad blocks)"
@@ -271,6 +352,14 @@ class BadblocksWriteTestOperation(LoggedProcessOperation):
         device = self._device
         passes = self._passes
         passes_done, bad_blocks = _read_badblocks_outcome(self._log_path)
+        if self._stopped_at_limit and bad_blocks > 0:
+            # Stopped by us (SIGTERM), so the exit code says nothing.
+            self._percent = 100.0
+            self._message = f"Stopped — {bad_blocks} bad block(s) found"
+            logger.warning("badblocks write test on %s: stopped at the limit, %d bad block(s) found", device, bad_blocks)
+            raise RuntimeError(
+                f"{bad_blocks} bad block(s) found on {device} — stopped at the limit of {self._max_bad_blocks}"
+            )
         if returncode not in (0, 1, None):
             self._message = "Failed"
             raise RuntimeError(f"badblocks exited with code {returncode}")

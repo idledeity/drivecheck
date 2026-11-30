@@ -58,6 +58,32 @@ def test_create_jobs_rejects_bad_params_before_queuing_anything():
     assert ControllableOperation.instances == []
 
 
+def test_create_jobs_refuses_params_one_drive_cant_take_before_queuing_anything(monkeypatch):
+    class _PickyOperation(ControllableOperation):
+        @classmethod
+        def check_params(cls, context, params):
+            if context.guid == "d2":
+                raise ParamError("speed", "d2 can't go that fast")
+
+    monkeypatch.setattr(job_registry_module, "OPERATIONS", {"controllable": _PickyOperation})
+    registry = make_registry()
+    with pytest.raises(ParamError, match="d2 can't"):
+        registry.create_jobs(["d1", "d2"], "controllable", {})
+    assert registry.list_jobs() == []
+    assert ControllableOperation.instances == []
+
+
+def test_create_jobs_doesnt_check_drives_that_dont_support_the_operation(monkeypatch):
+    class _PickyOperation(ControllableOperation):
+        @classmethod
+        def check_params(cls, context, params):
+            raise ParamError("speed", "never fits")
+
+    ControllableOperation.unsupported_guids.add("d1")
+    monkeypatch.setattr(job_registry_module, "OPERATIONS", {"controllable": _PickyOperation})
+    assert make_registry().create_jobs(["d1"], "controllable", {}) == []
+
+
 def test_create_jobs_dispatches_immediately_when_a_slot_is_free():
     registry = make_registry()
     created = registry.create_jobs(["d1"], "controllable", {})

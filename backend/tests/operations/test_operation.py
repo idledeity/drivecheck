@@ -45,18 +45,24 @@ def test_default_cancel_is_a_noop():
 
 import pytest  # noqa: E402
 
-from operations.operation import ParamError, ParamSpec, validate_params  # noqa: E402
+from operations.operation import ParamError, ParamOption, ParamSpec, validate_params  # noqa: E402
 from operations.operation_registry import OPERATIONS, discover  # noqa: E402
 
 _SPECS = [
     ParamSpec(name="passes", label="Passes", type="number", default=1, min=1, max=7),
     ParamSpec(name="zero_fill", label="Zero fill", type="boolean", default=True),
     ParamSpec(name="note", label="Note", type="string", default=""),
+    ParamSpec(name="mode", label="Mode", type="choice", default="fast",
+              options=[ParamOption("fast", "Fast"), ParamOption("full", "Full")]),
 ]
 
 
 def test_validate_params_merges_defaults_and_coerces_integral_floats():
-    assert validate_params(_SPECS, {"passes": 3.0}) == {"passes": 3, "zero_fill": True, "note": ""}
+    assert validate_params(_SPECS, {"passes": 3.0}) == {"passes": 3, "zero_fill": True, "note": "", "mode": "fast"}
+
+
+def test_validate_params_accepts_any_listed_choice():
+    assert validate_params(_SPECS, {"mode": "full"})["mode"] == "full"
 
 
 @pytest.mark.parametrize("params, field, message", [
@@ -67,6 +73,8 @@ def test_validate_params_merges_defaults_and_coerces_integral_floats():
     ({"passes": True}, "passes", "whole number"),
     ({"zero_fill": 1}, "zero_fill", "true or false"),
     ({"note": 5}, "note", "text"),
+    ({"mode": "Full"}, "mode", "one of fast, full"),   # the label, not the value
+    ({"mode": 1}, "mode", "one of fast, full"),
     ({"passes; rm -rf /": 1}, "passes; rm -rf /", "unknown"),
 ])
 def test_validate_params_rejects(params, field, message):

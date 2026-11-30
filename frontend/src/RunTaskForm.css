@@ -88,7 +88,8 @@
 }
 
 .rt-param input[type="number"],
-.rt-param input[type="text"] {
+.rt-param input[type="text"],
+.rt-param select {
   font-size: 12.5px;
   color: var(--t1);
   background: var(--bi);
@@ -97,7 +98,8 @@
   padding: 4px 8px;
   outline: none;
 }
-.rt-param input:focus { border-color: var(--cy); }
+.rt-param input:focus,
+.rt-param select:focus { border-color: var(--cy); }
 
 .rt-param-bool {
   flex-direction: row;

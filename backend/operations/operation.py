@@ -42,20 +42,29 @@ class ReattachFailed(Exception):
 
 
 @dataclass
+class ParamOption:
+    """One choice of a "choice" ParamSpec: the value sent and stored, and its label."""
+    value: str
+    label: str
+
+
+@dataclass
 class ParamSpec:
     """Describes one configurable parameter for the Run Task form.
 
     Also the server-side contract (validate_params): "number" means an integer
     (every one is a count, size or duration that ends up on a command line),
-    and min/max are enforced, not just hints for the form.
+    and min/max are enforced, not just hints for the form. A "choice" value
+    must be one of options' values.
     """
     name: str
     label: str
-    type: str   # "number" | "string" | "boolean"
+    type: str   # "number" | "string" | "boolean" | "choice"
     default: object
     min: float | None = None
     max: float | None = None
     tooltip: str | None = None  # longer explanation, shown on hover in the Run Task form
+    options: list[ParamOption] | None = None   # "choice" only, in display order
 
 
 class ParamError(ValueError):
@@ -97,6 +106,10 @@ def validate_params(specs: list[ParamSpec], params: dict) -> dict:
         elif spec.type == "string":
             if not isinstance(value, str):
                 raise ParamError(spec.name, "must be text")
+        elif spec.type == "choice":
+            allowed = [o.value for o in spec.options or []]
+            if value not in allowed:
+                raise ParamError(spec.name, f"must be one of {', '.join(allowed)}")
         merged[spec.name] = value
     return merged
 
@@ -139,6 +152,12 @@ class OperationBase(ABC):
     @abstractmethod
     def supports(context: DriveContext) -> bool:
         """Return True if this operation can run against the given drive."""
+
+    @classmethod
+    def check_params(cls, context: DriveContext, params: dict) -> None:
+        """Refuse validated params that can't work on this drive (they fit the
+        specs, but not e.g. its size), by raising ParamError. Called for every
+        target drive before anything is queued. Default: any params work."""
 
     @abstractmethod
     def run(self, context: DriveContext, params: dict) -> dict:

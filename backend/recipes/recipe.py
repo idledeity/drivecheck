@@ -157,11 +157,13 @@ def plan_for_drive(
             raise RecipeError(f"{where}: unknown operation")
         if op_cls.destructive and not recipe.destructive:
             raise RecipeError(f"{where}: the operation is destructive but the recipe isn't marked destructive")
+        supported = op_cls.supports(context)
         try:
             step_params = validate_params(op_cls.params, step.params)
+            if supported:
+                op_cls.check_params(context, step_params)
         except ParamError as e:
             raise RecipeError(f"{where}: {e}") from e
-        supported = op_cls.supports(context)
         if not supported and step.if_unsupported == "fail":
             logger.debug("%s: drive %s can't run it — left out", where, context.guid)
             raise DriveExcluded(f"Can't run step {index + 1} ({op_cls.name}), which the recipe requires")

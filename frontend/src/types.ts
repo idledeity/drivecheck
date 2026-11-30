@@ -268,12 +268,13 @@ export type JobLogs = { raw: JobLogFile | null; summary: JobSummaryLog | null }
 export type ParamSpec = {
   name: string
   label: string
-  type: "number" | "string" | "boolean"
+  type: "number" | "string" | "boolean" | "choice"
   default: unknown
   min: number | null
   max: number | null
   tooltip?: string | null
 }
+  options?: { value: string; label: string }[] | null   // "choice" only, in display order
 
 export type OperationInfo = {
   key: string
