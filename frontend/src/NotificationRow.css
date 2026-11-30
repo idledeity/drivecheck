@@ -76,4 +76,5 @@
 }
 .ntf-delivery-failed  { color: var(--re); }
 .ntf-delivery-pending { color: var(--wa); }
+.ntf-delivery-skipped { color: var(--t5); }
 .ntf-deliveries-none { margin-top: 6px; font-size: 11px; color: var(--t5); }

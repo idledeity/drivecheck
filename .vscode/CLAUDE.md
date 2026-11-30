@@ -864,6 +864,22 @@ ntfy / Gotify presets).
   form reusing `.cfg-prop-row` (secrets: "Saved — type to replace" + Remove).
   Temperature limits / address stay in Config › Notifications. Readers check
   the reply's shape before using it.
+- Quieter delivery (Dispatcher, per channel; settings live, Config ›
+  Notifications): **repeats** — a keyed, non-resolving event already sent to
+  the channel for the same key at the same or higher severity within
+  `notifications.repeat_hours` (6) is logged with a `skipped` delivery
+  (error says why; skipped rows don't count as a channel's last delivery);
+  worse or cleared always goes out. **Grouping** — a new delivery waits
+  `GATHER_SECONDS` (5) for company; after a send, more within
+  `notifications.group_seconds` (60, 0 = off) wait for the window's end; two
+  or more go out as one `format.group` message (title "N notifications (1
+  critical, 2 warnings)", a line per item worst first, `facts.notifications`
+  holds them all, kind "group"); a failed group retries together.
+  **Critical reminders** — `notifications.critical_reminder_hours` (0 = off):
+  the dispatcher's periodic job (`sources.send_reminders`, every 10 min)
+  re-emits each open critical as a keyless critical "<drive>: still <what>"
+  (`facts.reminder_of`), last reminder per id in `notify_state`
+  `reminder:<id>`.
 - Pruned with the history window, except a key's open row.
 - API: `GET /api/notifications` (`limit`, `before` id, `guid`,
   `min_severity`; returns `notifications` + `unacked` per severity),

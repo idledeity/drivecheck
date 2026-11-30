@@ -438,9 +438,10 @@ export type Severity = "info" | "notice" | "warning" | "critical"
 
 export interface NotificationDelivery {
   channel_id: string
-  status: "pending" | "sent" | "failed"
+  /** skipped: a repeat held back (notifications.repeat_hours); error says why. */
+  status: "pending" | "sent" | "failed" | "skipped"
   attempts: number
-  /** The last attempt's error, if it failed. */
+  /** The last attempt's error, if it failed; for skipped, why. */
   error: string | null
   updated_at: string
 }

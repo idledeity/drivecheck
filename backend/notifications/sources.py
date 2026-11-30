@@ -32,7 +32,7 @@ from collections.abc import Callable
 from datetime import timedelta
 
 from database import db
-from notifications import state
+from notifications import history, state
 from notifications.model import Event, Severity
 from settings import cfg
 from system_utils import clock
@@ -84,6 +84,12 @@ for _type, _label, _default in (("hdd", "HDD and SAS", 55), ("ssd", "SSD", 70), 
                 "top operating temperature, SSDs 70 °C and NVMe 70–80 °C.",
         min=30, max=100, restart_required=False, none_label="Same as the general limit",
     )
+
+cfg.register("notifications.critical_reminder_hours",
+    default=0, type="int", label="Remind about criticals every",
+    section="Notifications", description="Hours. While a critical condition is still current, send it again this often. 0 = off.",
+    min=0, max=168, restart_required=False,
+)
 
 # --- installation -------------------------------------------------------------
 
@@ -448,3 +454,34 @@ def backend_started(resumed: int, requeued: int, interrupted: int) -> None:
                 title="DriveCheck started" + (f": {interrupted} task(s) interrupted" if interrupted else ""),
                 body=("; ".join(parts) + ".") if parts else "No tasks were running.",
                 facts={"resumed": resumed, "requeued": requeued, "interrupted": interrupted}))
+
+
+
+# --- reminders (the dispatcher's periodic job) ---------------------------------------
+
+@_hook
+def send_reminders() -> None:
+    """Re-send each critical condition still current, every
+    notifications.critical_reminder_hours. A reminder is keyless (it
+    doesn't close the original) and repeats the original's text."""
+    hours = cfg.get("notifications.critical_reminder_hours") or 0
+    if hours <= 0:
+        return
+    now = clock.now()
+    for nid in db.get_open_criticals():
+        key = f"reminder:{nid}"
+        last = state.get(key, None)
+        original = history.get(nid)
+        if original is None:
+            continue
+        since = clock.parse(last if last else original.created_at)
+        if now - since < timedelta(hours=hours):
+            continue
+        state.put(key, clock.iso(now))
+        first = clock.parse(original.created_at).strftime("%Y-%m-%d %H:%M UTC")
+        # "<drive>: still <what>", so the drive's name stays first (cards strip it).
+        name, sep, what = original.title.partition(": ")
+        title = f"{name}: still {what}" if sep and original.drive_guid else f"Still: {original.title}"
+        _send(Event(kind=original.kind, severity=Severity.CRITICAL, title=title,
+                    body=f"{original.body}\nFirst reported {first}; still current.",
+                    drive_guid=original.drive_guid, facts={"reminder_of": nid, **original.facts}))

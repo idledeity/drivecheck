@@ -221,7 +221,7 @@ CREATE INDEX IF NOT EXISTS idx_notifications_key ON notifications (key) WHERE ke
 CREATE TABLE IF NOT EXISTS notification_deliveries (
     notification_id INTEGER NOT NULL,
     channel_id      TEXT NOT NULL,
-    status          TEXT NOT NULL,      -- "pending" | "sent" | "failed"
+    status          TEXT NOT NULL,      -- "pending" | "sent" | "failed" | "skipped" (a repeat, held back)
     attempts        INTEGER NOT NULL,
     error           TEXT,               -- the last attempt's error, if it failed
     updated_at      TEXT NOT NULL,
@@ -1218,9 +1218,11 @@ def get_job_smart(job_id: str) -> tuple[dict | None, dict | None] | None:
 # Notifications (see notifications/)
 # ---------------------------------------------------------------------------
 
-def record_notification(event, created_at: str, channel_ids: list[str]) -> int:
+def record_notification(event, created_at: str, channel_ids: list[str],
+                        skipped: dict[str, str] | None = None) -> int:
     """Store an event as a notification row, with a pending delivery for each
-    channel in channel_ids, and close the earlier rows of its key. Returns its id."""
+    channel in channel_ids and a "skipped" one (with why) for each in skipped,
+    and close the earlier rows of its key. Returns its id."""
     with _connection() as conn:
         notification_id = conn.execute(
             "INSERT INTO notifications (created_at, kind, severity, drive_guid, key, title, body,"
@@ -1238,6 +1240,11 @@ def record_notification(event, created_at: str, channel_ids: list[str]) -> int:
             "INSERT INTO notification_deliveries (notification_id, channel_id, status, attempts, updated_at)"
             " VALUES (?, ?, 'pending', 0, ?)",
             [(notification_id, c, created_at) for c in channel_ids],
+        )
+        conn.executemany(
+            "INSERT INTO notification_deliveries (notification_id, channel_id, status, attempts, error, updated_at)"
+            " VALUES (?, ?, 'skipped', 0, ?, ?)",
+            [(notification_id, c, why, created_at) for c, why in (skipped or {}).items()],
         )
     return notification_id
 
@@ -1355,13 +1362,16 @@ def get_notify_states_with_prefix(prefix: str) -> list[tuple[str, str]]:
 
 
 def get_last_deliveries() -> dict[str, sqlite3.Row]:
-    """Each channel's most recently updated delivery row, by channel id."""
+    """Each channel's most recently updated delivery row, by channel id.
+    Skipped repeats don't count: they say nothing about the channel working."""
     with _connection() as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT d.* FROM notification_deliveries d"
-            " JOIN (SELECT channel_id, MAX(updated_at) AS latest FROM notification_deliveries GROUP BY channel_id) m"
+            " JOIN (SELECT channel_id, MAX(updated_at) AS latest FROM notification_deliveries"
+            "       WHERE status != 'skipped' GROUP BY channel_id) m"
             "   ON d.channel_id = m.channel_id AND d.updated_at = m.latest"
+            " WHERE d.status != 'skipped'"
         ).fetchall()
     return {r["channel_id"]: r for r in rows}
 
@@ -1377,4 +1387,26 @@ def get_drive_alert_ids() -> list[int]:
             "   AND ((key IS NULL AND acked_at IS NULL)"
             "        OR (key IS NOT NULL AND resolved_at IS NULL AND resolves = 0))"
             " ORDER BY id DESC LIMIT 500"
+        )]
+
+
+def get_sent_for_key(channel_id: str, key: str, since_iso: str) -> list[tuple[str, str]]:
+    """(severity, sent at) of notifications with this key sent to the channel
+    since since_iso, newest first (the repeat limit)."""
+    with _connection() as conn:
+        return conn.execute(
+            "SELECT n.severity, d.updated_at FROM notification_deliveries d"
+            " JOIN notifications n ON n.id = d.notification_id"
+            " WHERE d.channel_id = ? AND n.key = ? AND d.status = 'sent' AND d.updated_at >= ?"
+            " ORDER BY d.updated_at DESC",
+            (channel_id, key, since_iso),
+        ).fetchall()
+
+
+def get_open_criticals() -> list[int]:
+    """Ids of critical notifications whose condition is still open."""
+    with _connection() as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT id FROM notifications WHERE severity = 'critical' AND key IS NOT NULL"
+            " AND resolved_at IS NULL AND resolves = 0 ORDER BY id"
         )]

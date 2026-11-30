@@ -54,6 +54,7 @@ describe('NotificationRow', () => {
       n={makeNotification({ deliveries: [
         { channel_id: 'c1', status: 'sent', attempts: 1, error: null, updated_at: '' },
         { channel_id: 'c2', status: 'failed', attempts: 4, error: 'connection refused', updated_at: '' },
+        { channel_id: 'c3', status: 'skipped', attempts: 0, error: 'already sent at 2026-11-30 01:00 UTC; repeats are held back for 6 h', updated_at: '' },
       ] })}
       channelNames={{ c1: 'Phone' }}
       onRead={onRead}
@@ -64,6 +65,7 @@ describe('NotificationRow', () => {
     expect(screen.getByText(/Health went from Aging/)).toBeInTheDocument()
     expect(screen.getByText('Sent to Phone')).toBeInTheDocument()
     expect(screen.getByText('c2: failed — connection refused')).toBeInTheDocument()
+    expect(screen.getByText(/Not sent to c3: already sent/)).toBeInTheDocument()
   })
 
   it('says when nothing took it', async () => {

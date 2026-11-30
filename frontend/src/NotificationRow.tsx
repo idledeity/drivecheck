@@ -15,6 +15,7 @@ export function SeverityIcon({ severity, size = 13 }: { severity: string; size?:
 
 function deliveryText(d: NotificationDelivery, channelName: string): string {
   if (d.status === "sent") return `Sent to ${channelName}`
+  if (d.status === "skipped") return `Not sent to ${channelName}: ${d.error}`
   if (d.status === "pending") return d.attempts > 0
     ? `${channelName}: retrying (attempt ${d.attempts} failed: ${d.error})`
     : `${channelName}: sending…`

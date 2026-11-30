@@ -39,6 +39,7 @@ from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
 from database import db
 from notifications import Dispatcher, Severity
+from notifications.dispatcher import GATHER_SECONDS
 from notifications import history as notify_history
 from notifications import sources as notify_sources
 from notifications import channels as notify_channels
@@ -85,7 +86,13 @@ job_registry = JobRegistry.from_config(
     is_locked=collector.is_drive_locked,
 )
 locator = Locator()
-notifier = Dispatcher(channels=notify_channels.active)
+notifier = Dispatcher(
+    channels=notify_channels.active,
+    group_seconds=lambda: cfg.get("notifications.group_seconds"),
+    gather_seconds=GATHER_SECONDS,
+    repeat_hours=lambda: cfg.get("notifications.repeat_hours"),
+    periodic=lambda: notify_sources.send_reminders(),
+)
 
 
 def _drive_state(guid: str):
