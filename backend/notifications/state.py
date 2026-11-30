@@ -40,3 +40,26 @@ def observe(key: str, value) -> Observed:
     if stored is None:
         return Observed(first=True, previous=None, value=value)
     return Observed(first=False, previous=json.loads(stored), value=value)
+
+
+MISSING = object()  # get()'s default: the key was never seen
+
+
+def get(key: str, default=MISSING):
+    """A key's stored value, for sources that need more than observe()'s
+    "did it change" (a change that must hold for two reads, a count that rose)."""
+    stored = db.get_notify_state(key)
+    return default if stored is None else json.loads(stored)
+
+
+def put(key: str, value) -> None:
+    """Store a key's value (JSON-serializable), if it differs from what's stored."""
+    encoded = json.dumps(value)
+    with _lock:
+        if db.get_notify_state(key) != encoded:
+            db.set_notify_state(key, encoded, clock.now_iso())
+
+
+def with_prefix(prefix: str) -> dict[str, object]:
+    """Every stored key starting with prefix, with its value."""
+    return {k: json.loads(v) for k, v in db.get_notify_states_with_prefix(prefix)}

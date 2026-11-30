@@ -536,15 +536,15 @@ def get_latest_raw_snapshot(guid: str) -> sqlite3.Row | None:
         ).fetchone()
 
 
-def record_self_tests(guid: str, captured_at: str, entries: list[dict]) -> int:
+def record_self_tests(guid: str, captured_at: str, entries: list[dict]) -> list[dict]:
     """Add a full read's self-test log entries (as observed_self_tests gives
     them) to drive_self_tests; ones already there just get last_seen_at moved
-    forward. Returns how many were new. Safe to replay with older reads (the
+    forward. Returns the entries that were new. Safe to replay with older reads (the
     backfill): first_seen_at only moves back, last_seen_at only forward."""
     if not entries:
-        return 0
+        return []
     with _connection() as conn:
-        new = 0
+        new = []
         for e in entries:
             cur = conn.execute(
                 """INSERT INTO drive_self_tests (drive_guid, protocol, type_code, type, result_code, result,
@@ -556,7 +556,7 @@ def record_self_tests(guid: str, captured_at: str, entries: list[dict]) -> int:
                  e["drive_report"], e["power_on_hours"], e.get("lba_first_failure"), captured_at, captured_at),
             )
             if cur.rowcount:
-                new += 1
+                new.append(e)
                 continue
             conn.execute(
                 """UPDATE drive_self_tests
@@ -566,7 +566,7 @@ def record_self_tests(guid: str, captured_at: str, entries: list[dict]) -> int:
                 (captured_at, captured_at, guid, e["protocol"], e["type_code"], e["power_on_hours"],
                  e["result_code"]),
             )
-        logger.debug("recorded %d self-test log entr(ies) for drive %s, %d new", len(entries), guid, new)
+        logger.debug("recorded %d self-test log entr(ies) for drive %s, %d new", len(entries), guid, len(new))
         return new
 
 
@@ -1079,6 +1079,15 @@ def get_batches(batch_ids: list[str]) -> dict[str, Batch]:
     }
 
 
+def get_batch_jobs(batch_id: str) -> list[sqlite3.Row]:
+    """Every step of a batch (jobs rows), in step order."""
+    with _connection() as conn:
+        conn.row_factory = sqlite3.Row
+        return conn.execute(
+            "SELECT * FROM jobs WHERE batch_id = ? ORDER BY batch_step", (batch_id,)
+        ).fetchall()
+
+
 def get_batch_step_snapshots(batch_ids: list[str]) -> dict[str, list[tuple[int, dict | None, dict | None]]]:
     """Each batch's steps as (step, smart_before, smart_after) in step order,
     by batch id; a step without a snapshot (not run yet, skipped, capture
@@ -1333,3 +1342,13 @@ def set_notify_state(key: str, value_json: str, updated_at: str) -> None:
             " ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
             (key, value_json, updated_at),
         )
+
+
+def get_notify_states_with_prefix(prefix: str) -> list[tuple[str, str]]:
+    """(key, value_json) of every watched condition whose key starts with prefix."""
+    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    with _connection() as conn:
+        return conn.execute(
+            "SELECT key, value_json FROM notify_state WHERE key LIKE ? ESCAPE '\\' ORDER BY key",
+            (escaped + "%",),
+        ).fetchall()

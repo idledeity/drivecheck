@@ -58,6 +58,7 @@ from datetime import datetime
 from settings import cfg
 from system_utils import clock
 from database import db
+from notifications import sources as notify
 from analysis.descriptor_rank import score_descriptor
 from analysis.health import score_health
 from drives.tools.timeout import ProbeTimeout
@@ -647,6 +648,7 @@ class Collector:
         captured_at = clock.iso(snapshot.telemetry.last_polled_at)
         db.record_signals(state.context.guid, captured_at, asdict(snapshot.telemetry.signals))
         db.record_heartbeat(state.context.guid, captured_at, snapshot.telemetry.signals.temp)
+        notify.drive_read(guid, snapshot.telemetry.signals, snapshot.health)
         return snapshot
 
     def _run_snapshot(self, state: DriveState, now: float) -> None:
@@ -664,7 +666,8 @@ class Collector:
             state.context.guid, captured_at, "smartctl_telemetry", json.dumps(report)
         )
         # Kept past the drive's own log (and past raw snapshot pruning).
-        db.record_self_tests(state.context.guid, captured_at, snapshot.extras.get("self_tests") or [])
+        new_tests = db.record_self_tests(state.context.guid, captured_at, snapshot.extras.get("self_tests") or [])
+        notify.self_tests_recorded(state.context.guid, new_tests)
         summary = {
             "snapshot_id": snapshot_id,
             "captured_at": captured_at,
@@ -751,6 +754,8 @@ class Collector:
                 )
 
         db.record_vitals(state.context.guid, clock.iso(vitals.captured_at), vitals.temp, vitals.temp_source, vitals.io)
+        drive_type = state.traits.drive_type.value if state.traits.drive_type else None
+        notify.vitals_read(state.context.guid, vitals.temp, drive_type)
 
     def _reconcile_descriptors(self, descriptors: list[DriveDescriptor], now: float) -> None:
         """Partition scan results into known/unknown, discover new drives, and remove gone ones.
@@ -796,6 +801,9 @@ class Collector:
         self._remove_gone_drives(matched_guids)
         self._refresh_block_devices()
         self._recompute_phase_fractions()
+        with self._lock:
+            registered = set(self._drive_states)
+        notify.drives_present(registered)
 
     def _refresh_block_devices(self) -> None:
         """Re-resolve every drive's block device by serial.
@@ -875,6 +883,7 @@ class Collector:
         now: float,
     ) -> None:
         """Create a new DriveState or append newly discovered paths to an existing one."""
+        added: bool | None = None  # set when a new DriveState is made: whether its drive was known before
         with self._lock:
             if guid in self._drive_states:
                 logger.info(
@@ -901,6 +910,7 @@ class Collector:
                 state.bay = record["bay"] if record else None
                 state.locked = bool(record["locked"]) if record else False
                 state.first_seen = record["first_seen"] if record else None
+                added = record is not None
                 self._drive_states[guid] = state
                 restored_at = self._restore_snapshot(state)
                 # Traits were just populated by discovery, so their first refresh is a
@@ -926,6 +936,8 @@ class Collector:
             drive_type=best_traits.drive_type.value if best_traits.drive_type else None,
             first_seen=clock.now_iso(),
         )
+        if added is not None:
+            notify.drive_registered(guid, known_before=added)
 
     def _restore_snapshot(self, state: DriveState) -> float | None:
         """Make the drive's latest saved snapshot its live state and its latest

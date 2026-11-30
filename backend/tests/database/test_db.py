@@ -493,9 +493,9 @@ def _self_test(hours, type_code=2, result_code=0, report="ok"):
 
 
 def test_record_self_tests_keeps_entries_the_log_rolls_out():
-    assert db.record_self_tests("g1", "2026-01-01T00:00:00+00:00", [_self_test(100), _self_test(50)]) == 2
+    assert len(db.record_self_tests("g1", "2026-01-01T00:00:00+00:00", [_self_test(100), _self_test(50)])) == 2
     # A later read: the 50h test rolled out, a new one arrived.
-    assert db.record_self_tests("g1", "2026-02-01T00:00:00+00:00", [_self_test(200), _self_test(100)]) == 1
+    assert db.record_self_tests("g1", "2026-02-01T00:00:00+00:00", [_self_test(200), _self_test(100)]) == [_self_test(200)]
     rows = db.get_self_tests(["g1", "g2"])
     assert rows["g2"] == []
     assert [(r["power_on_hours"], r["first_seen_at"], r["last_seen_at"]) for r in rows["g1"]] == [
@@ -507,7 +507,7 @@ def test_record_self_tests_keeps_entries_the_log_rolls_out():
 
 def test_record_self_tests_replaying_an_older_read_widens_seen_times():
     db.record_self_tests("g1", "2026-02-01T00:00:00+00:00", [_self_test(100)])
-    assert db.record_self_tests("g1", "2026-01-01T00:00:00+00:00", [_self_test(100)]) == 0
+    assert db.record_self_tests("g1", "2026-01-01T00:00:00+00:00", [_self_test(100)]) == []
     [row] = db.get_self_tests(["g1"])["g1"]
     assert (row["first_seen_at"], row["last_seen_at"]) == ("2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00+00:00")
 

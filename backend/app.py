@@ -39,6 +39,7 @@ from drives.locate import LocateError, Locator
 from database import db
 from notifications import Dispatcher, Severity
 from notifications import history as notify_history
+from notifications import sources as notify_sources
 from settings import user_settings
 
 cfg.register("server.host",
@@ -83,6 +84,10 @@ job_registry = JobRegistry.from_config(
 locator = Locator()
 # Channels come with step 3 of notifications; until then events are only logged.
 notifier = Dispatcher(channels=lambda: [])
+
+
+def _drive_state(guid: str):
+    return next((s for s in collector.get_drive_states() if s.context.guid == guid), None)
 
 app = Flask(__name__)
 # Generous for a single probe file plus multipart overhead — no other
@@ -1165,9 +1170,10 @@ if __name__ == "__main__":
     user_settings.init()
     db.init()
     notifier.start()
+    notify_sources.install(notifier.emit, drive_state=_drive_state, running_job=job_registry.executing_job)
     collector.start()
     collector.wait_for_scan()
-    job_registry.recover()
+    notify_sources.backend_started(*job_registry.recover())
     atexit.register(collector.stop)
     atexit.register(job_registry.shutdown)
     atexit.register(notifier.stop)

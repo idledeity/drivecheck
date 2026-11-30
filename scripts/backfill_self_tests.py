@@ -36,7 +36,7 @@ def main() -> int:
         if not smartctl_json:
             continue
         reads[guid] += 1
-        added[guid] += db.record_self_tests(guid, captured_at, observed_self_tests(json.loads(smartctl_json)))
+        added[guid] += len(db.record_self_tests(guid, captured_at, observed_self_tests(json.loads(smartctl_json))))
     for guid in reads:
         print(f"{guid}  {reads[guid]:>5} read(s)  {added[guid]:>3} new entr{'y' if added[guid] == 1 else 'ies'}")
     print(f"{sum(added.values())} self-test entr{'y' if sum(added.values()) == 1 else 'ies'} added")

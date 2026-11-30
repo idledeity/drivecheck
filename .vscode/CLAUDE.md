@@ -776,7 +776,7 @@ NVMe self-test logs aren't parsed yet (no real output to test against).
 ### Notifications
 `backend/notifications/`. No third-party services needed: channels are
 standard-library only (log, script, email via sendmail or SMTP, webhook with
-ntfy / Gotify presets — channels and event sources are still being built).
+ntfy / Gotify presets — channels not built yet).
 - `model.py`: `Event` (kind, `Severity`, title, body, drive, `key`, facts,
   `resolves`) → stored as a `Notification`. Severities, syslog-ordered:
   info (cleared, drive appeared) < notice (task / batch finished) < warning
@@ -795,6 +795,30 @@ ntfy / Gotify presets — channels and event sources are still being built).
 - A later event with the same `key` closes earlier rows (`resolved_at`), so
   a key's newest row is its condition; `open` = keyed, not `resolves`, not
   closed. Keyless events are one-offs, never open.
+- Event sources, `sources.py`: hooks the collector (`drive_read` after every
+  SMART read, `self_tests_recorded` after a full read, `vitals_read`,
+  `drive_registered`, `drives_present` after each successful scan) and the
+  job registry (`job_finished` for standalone tasks, `batch_finished` once
+  per batch when its last step ends, `_notify_finished`) call. No-ops until
+  `install()` (app startup, before `collector.start()`); never raise. Kinds
+  (`KINDS`, for channel filters): health (band moves — two reads in a row,
+  except a first drop to Failing/Critical; Aging notice, Degraded warning,
+  Failing/Critical critical, better = info; SMART verdict FAILED critical),
+  sectors (reallocated / pending / uncorrectable rising = warning; pending or
+  uncorrectable rising again within 7 days = critical; pending back to 0
+  resolves; other drops are resets, silent), self_test (a failed entry new in
+  the drive's log; skipped while a DriveCheck Test task runs on the drive —
+  `JobRegistry.executing_job`, which spans the before/after snapshots),
+  temperature (3 vitals reads in a row at/over the limit; clears 3 reads at
+  5 °C under; `notifications.temp_limit` 60 plus per-type `temp_limit_hdd`
+  (HDD + SAS) 55 / `_ssd` 70 / `_nvme` 75), task (completed notice,
+  failed/interrupted warning, cancelled silent), batch (one message; a
+  cancelled batch is silent), drive (new drive notice, gone / back notice,
+  gone while a task ran critical; `present:` keys, so drives removed while
+  DriveCheck was down are noticed at the first scan), system ("DriveCheck
+  started", info, with `JobRegistry.recover()`'s counts). Titles start with
+  the drive's label, else model + serial tail; bodies end with a "Drive:"
+  line; facts carry the drive's identity.
 - Pruned with the history window, except a key's open row.
 - API: `GET /api/notifications` (`limit`, `before` id, `guid`,
   `min_severity`; returns `notifications` + `unacked` per severity),

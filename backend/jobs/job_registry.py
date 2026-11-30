@@ -35,6 +35,7 @@ from dataclasses import dataclass, replace
 from settings import cfg
 from system_utils import clock
 from database import db
+from notifications import sources as notify
 
 logger = logging.getLogger(__name__)
 from operations import job_logs
@@ -114,6 +115,8 @@ class JobRegistry:
         self._instances: dict[str, OperationBase] = {}
         self._pending: list[str] = []     # job ids in run order (FIFO unless moved)
         self._running: set[str] = set()   # drive guids with a job currently executing
+        self._executing: dict[str, Job] = {}  # drive guid -> the job in _execute on it, SMART snapshots included
+        self._batches_notified: set[str] = set()  # batches whose "finished" notification went out
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=_EXECUTOR_THREADS, thread_name_prefix="job")
         self._shutting_down = False
@@ -278,7 +281,7 @@ class JobRegistry:
         db.record_job(job)
         return job
 
-    def recover(self) -> None:
+    def recover(self) -> tuple[int, int, int]:
         """Restore QUEUED and RUNNING jobs from the previous process run.
 
         Must be called once at startup after collector.wait_for_scan() so that
@@ -286,10 +289,11 @@ class JobRegistry:
         RUNNING jobs are submitted directly to _execute() with reattach_data so
         the operation can verify and resume its external resource (subprocess /
         SMART self-test).  Jobs that can't be recovered are marked INTERRUPTED.
+        Returns how many were (resumed running, re-enqueued, interrupted).
         """
         rows = db.get_active_jobs()
         if not rows:
-            return
+            return 0, 0, 0
 
         recovered_queued = 0
         recovered_running = 0
@@ -323,11 +327,19 @@ class JobRegistry:
             "job recovery: %d queued re-enqueued, %d running resumed, %d interrupted immediately",
             recovered_queued, recovered_running, len(interrupted),
         )
+        self._notify_finished(interrupted)
+        return recovered_running, recovered_queued, len(interrupted)
 
     def get_job(self, job_id: str) -> Job | None:
         """A job created this session, or None."""
         with self._lock:
             return self._jobs.get(job_id)
+
+    def executing_job(self, guid: str) -> Job | None:
+        """The job running on a drive, from its before-snapshot through its
+        after-snapshot (its status may already be final then), or None."""
+        with self._lock:
+            return self._executing.get(guid)
 
     def list_jobs(self) -> list[Job]:
         """Return a snapshot of all jobs created this session (queued, running, or finished)."""
@@ -372,6 +384,7 @@ class JobRegistry:
                 job.finished_at = clock.now()
                 logger.info("job %s cancelled while queued: %s", job.id[:8], job.operation)
                 self._stop_chain_if_failed(job)
+                ended = job
             elif job.status == JobStatus.RUNNING:
                 self._instances[job_id].cancel()
                 logger.info("job %s cancel requested: %s", job.id[:8], job.operation)
@@ -380,6 +393,7 @@ class JobRegistry:
                 logger.debug("cancel_job: job %s already finished (%s)", job.id[:8], job.status.value)
                 return False
         db.record_job(job)
+        self._notify_finished([ended])
         return True
 
     def move_job(self, job_id: str, direction: int) -> bool | None:
@@ -563,6 +577,28 @@ class JobRegistry:
         self._renumber_queue()
         logger.info("batch %s: %d later step(s) skipped — %s", job.batch_id[:8], len(rest), reason)
 
+    def _notify_finished(self, ended: list[Job]) -> None:
+        """Report jobs that just ended: a standalone one as itself, a batch
+        step only once its whole batch has ended (one message per batch)."""
+        if not notify.active():
+            return
+        for job in ended:
+            if job.batch_id is None:
+                notify.job_finished(job)
+                continue
+            steps = [_ended_job_from_row(r) for r in db.get_batch_jobs(job.batch_id)]
+            if not steps or any(s.status in (JobStatus.QUEUED, JobStatus.RUNNING) for s in steps):
+                continue
+            with self._lock:
+                if job.batch_id in self._batches_notified:
+                    continue
+                self._batches_notified.add(job.batch_id)
+                batch = self._batches.get(job.batch_id)
+            if batch is None:
+                batch = db.get_batches([job.batch_id]).get(job.batch_id)
+            if batch is not None:
+                notify.batch_finished(batch, steps)
+
     @staticmethod
     def _run_check(job: Job) -> str | None:
         """Evaluate a finished step's Check: None if it passes, else why not.
@@ -629,6 +665,8 @@ class JobRegistry:
         logger.info("job %s %s: %s", job.id[:8], "reattaching" if reattach_data is not None else "started", job.operation)
         instance = self._instances[job.id]
         context = self._get_context(job.drive_guid)
+        with self._lock:
+            self._executing[job.drive_guid] = job
         started = False
         completed = False
         try:
@@ -682,11 +720,13 @@ class JobRegistry:
 
         with self._lock:
             self._running.discard(job.drive_guid)
+            self._executing.pop(job.drive_guid, None)
             if not self._shutting_down:
                 self._stop_chain_if_failed(job)
                 self._dispatch()
         if not self._shutting_down:
             db.record_job(job)
+            self._notify_finished([job])
 
     def _recover_one(self, row) -> Job:
         """Recover a single active job row from the previous run. Returns the
@@ -753,3 +793,11 @@ def _job_from_row(row) -> Job:
         batch_step=row["batch_step"],
         step_check=_json_or_none(row["step_check_json"]),
     )
+
+
+def _ended_job_from_row(row) -> Job:
+    """Any jobs row as a Job, with how it ended (for notifications)."""
+    job = _job_from_row(row)
+    job.error = row["error"]
+    job.finished_at = clock.parse(row["finished_at"]) if row["finished_at"] else None
+    return job
