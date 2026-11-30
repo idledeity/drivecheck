@@ -302,3 +302,33 @@ describe('RunTaskTab', () => {
     })
   })
 })
+
+describe('Run Task time estimate', () => {
+  it('shows each drive\'s estimate above Run, and asks again when the params change', async () => {
+    const asked: Record<string, unknown>[] = []
+    vi.mocked(fetch).mockImplementation(routeFetch({
+      '/api/operations/estimate': (init: RequestInit) => {
+        const body = JSON.parse(String(init.body))
+        asked.push(body)
+        const scale = body.params.blocksize / 4096
+        return { drives: [
+          { guid: 'd1', estimate: { seconds: 3600 * scale, basis: '6.0 TB at 150 MB/s.' } },
+          { guid: 'd2', estimate: null },
+        ] }
+      },
+      '/api/operations': [READ_TEST],
+      '/api/recipes': [],
+    }))
+    render(<RunTaskTab drives={[makeDrive({ guid: 'd1', device: '/dev/sdb' }), makeDrive({ guid: 'd2', device: '/dev/sdc' })]}
+      selected={['d1', 'd2']} onRun={vi.fn()} onRunRecipe={vi.fn()} />)
+
+    const line = await screen.findByLabelText('Time estimate')
+    await waitFor(() => expect(line).toHaveTextContent(/^Takes about 1h 0m · done around .+ · no estimate for 1 drive$/))
+    expect(asked[0]).toEqual({ guids: ['d1', 'd2'], operation: 'dd_read_test', params: { blocksize: 4096 } })
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '8192' } })
+    expect(screen.getByLabelText('Time estimate')).toHaveAttribute('aria-busy', 'true')
+    await waitFor(() => expect(screen.getByLabelText('Time estimate')).toHaveTextContent(/^Takes about 2h 0m/))
+    expect(screen.getByLabelText('Time estimate')).toHaveAttribute('aria-busy', 'false')
+  })
+})

@@ -18,11 +18,11 @@ const STRESS: RecipeInfo = {
 }
 
 const step = (name: string, extra: Partial<BatchPreviewStep> = {}): BatchPreviewStep => ({
-  operation: name.toLowerCase(), operation_name: name, destructive: false, supported: true, settings: [], check: null, ...extra,
+  operation: name.toLowerCase(), operation_name: name, destructive: false, supported: true, settings: [], check: null, estimate: null, ...extra,
 })
 
 type Plans = Record<string, Omit<BatchPreviewDrive, 'guid'>>
-const included = (steps: BatchPreviewStep[], locked = false) => ({ excluded: null, locked, steps })
+const included = (steps: BatchPreviewStep[], locked = false, estimate: BatchPreviewDrive['estimate'] = null) => ({ excluded: null, locked, steps, estimate })
 
 // Answers /api/batches/preview with `plans` per guid, echoing the request's
 // params like the server; records each request body.
@@ -87,7 +87,7 @@ describe('Run Task recipes', () => {
   it('says why a drive is left out, and runs on the rest', async () => {
     mockApi(SCAN, {
       d1: included([step('Short')]),
-      d2: { excluded: "Can't run step 2", locked: false, steps: null },
+      d2: { excluded: "Can't run step 2", locked: false, steps: null, estimate: null },
     })
     const onRunRecipe = renderTab(['d1', 'd2'])
     await planReady()
@@ -97,7 +97,7 @@ describe('Run Task recipes', () => {
   })
 
   it("can't run when every drive is left out", async () => {
-    mockApi(SCAN, { d1: { excluded: 'Nope', locked: false, steps: null } })
+    mockApi(SCAN, { d1: { excluded: 'Nope', locked: false, steps: null, estimate: null } })
     renderTab(['d1'])
     await planReady()
     expect(screen.getByText('None of the selected drives can run Initial Scan.')).toBeInTheDocument()
@@ -154,5 +154,21 @@ describe('Run Task recipes', () => {
     await planReady()
     fireEvent.click(screen.getByRole('button', { name: 'Run' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('one or more drives are locked')
+  })
+
+  it('times each step and the whole recipe, keeping drives with the same steps together', async () => {
+    const timed = (seconds: number) => ({ seconds, basis: 'x' })
+    mockApi(SCAN, {
+      d1: included([step('Short', { estimate: timed(120) }), step('Long', { estimate: timed(27600) })], false, { seconds: 27720, complete: true }),
+      d2: included([step('Short', { estimate: timed(60) }), step('Long', { estimate: null })], false, { seconds: 60, complete: false }),
+    })
+    renderTab(['d1', 'd2'])
+    await planReady()
+    const groups = within(plan()).getAllByRole('group')
+    expect(groups).toHaveLength(1)
+    const [short, long] = within(groups[0]).getAllByRole('listitem')
+    expect(within(short).getByTitle('Estimated time')).toHaveTextContent('~60s – 2m')
+    expect(within(long).getByTitle('Estimated time; none for 1 of these 2 drives')).toHaveTextContent('~7h 40m')
+    expect(screen.getByLabelText('Time estimate')).toHaveTextContent(/^Takes about 60s – 7h 42m · all done around /)
   })
 })

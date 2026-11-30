@@ -308,6 +308,14 @@ export type BatchPreviewDrive = {
   excluded: string | null          // why the drive is left out, else null
   locked: boolean                  // a destructive recipe can't start while any drive is locked
   steps: BatchPreviewStep[] | null // null when excluded
+  // Its steps' estimates added up; complete is false when a step that runs has none. Null when excluded.
+  estimate: { seconds: number; complete: boolean } | null
+}
+
+// How long a task should take on a drive, and what that was worked out from.
+export type OperationEstimate = {
+  seconds: number
+  basis: string
 }
 
 export type BatchPreviewStep = {
@@ -317,6 +325,7 @@ export type BatchPreviewStep = {
   supported: boolean               // false: recorded as skipped, the drive can't run it
   settings: JobSetting[]
   check: StepCheck | null
+  estimate: OperationEstimate | null // null when skipped, or with nothing to go on
 }
 
 export type Drive = {

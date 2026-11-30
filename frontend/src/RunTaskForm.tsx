@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { IconPlayerPlay } from "@tabler/icons-react"
-import type { Drive, OperationInfo, RecipeInfo } from "./types"
+import type { Drive, OperationEstimate, OperationInfo, RecipeInfo } from "./types"
 import { StubTab } from "./WorkspacePanel"
 import DestructiveConfirmDialog from "./DestructiveConfirmDialog"
 import { LockWarning, ParamInput } from "./RunTaskParams"
@@ -8,8 +8,13 @@ import { paramDefaults, paramErrors } from "./paramValues"
 import RecipeForm, { type RunRecipe } from "./RecipeForm"
 import "./RunTaskForm.css"
 import DriveChip from "./DriveChip"
+import TaskEstimate from "./TaskEstimate"
+import type { DriveEstimate } from "./taskEstimate"
 
 const CATEGORY_ORDER = ["Test", "Scan", "Maintenance", "Debug"]
+
+// How long the estimate waits for edits to settle before it is fetched again.
+const ESTIMATE_DELAY_MS = 250
 
 export type RunOperation = (guids: string[], operation: string, params: Record<string, unknown>) => Promise<string | null>
 
@@ -155,6 +160,7 @@ function OperationForm({ operation, drives, guids, onRun }: { operation: Operati
   const blockedByLock = lockedTargets.length > 0
   const errors = paramErrors(operation.params, paramValues)
   const hasParamErrors = Object.values(errors).some(e => e !== null)
+  const estimate = useOperationEstimate(operation.key, guids, paramValues, hasParamErrors)
 
   const dispatch = () => {
     if (blockedByLock || hasParamErrors) return
@@ -193,6 +199,7 @@ function OperationForm({ operation, drives, guids, onRun }: { operation: Operati
           onChange={value => setParamValues(prev => ({ ...prev, [spec.name]: value }))}
         />
       ))}
+      {estimate.estimates && <TaskEstimate estimates={estimate.estimates} drives={drives} stale={estimate.stale} />}
       {blockedByLock && <LockWarning count={lockedTargets.length} />}
       <button className="rt-run" onClick={handleRun} disabled={running || blockedByLock || hasParamErrors}>
         <IconPlayerPlay size={14} />
@@ -209,4 +216,39 @@ function OperationForm({ operation, drives, guids, onRun }: { operation: Operati
       )}
     </div>
   )
+}
+
+/**
+ * Each drive's estimated time for an operation with these params, refetched
+ * (after a short pause) as they change. `stale` while the shown estimates are
+ * for earlier params; null estimates until the first arrive, or if the
+ * estimate can't be had (the form works without it).
+ */
+function useOperationEstimate(operation: string, guids: string[], params: Record<string, unknown>, hasParamErrors: boolean) {
+  const request = JSON.stringify({ guids, operation, params })
+  const [result, setResult] = useState<{ request: string; estimates: DriveEstimate[] | null } | null>(null)
+
+  useEffect(() => {
+    if (hasParamErrors) return
+    const abort = new AbortController()
+    const timer = setTimeout(() => {
+      fetch("/api/operations/estimate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: request,
+        signal: abort.signal,
+      })
+        .then(r => (r.ok ? r.json() : null))
+        .then((body: { drives?: { guid: string; estimate: OperationEstimate | null }[] } | null) => {
+          const estimates = Array.isArray(body?.drives)
+            ? body.drives.map(d => ({ guid: d.guid, seconds: d.estimate?.seconds ?? null, basis: d.estimate?.basis ?? null }))
+            : null
+          setResult({ request, estimates })
+        })
+        .catch(() => { if (!abort.signal.aborted) setResult({ request, estimates: null }) })
+    }, ESTIMATE_DELAY_MS)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [request, hasParamErrors])
+
+  return { estimates: result?.estimates ?? null, stale: result?.request !== request }
 }

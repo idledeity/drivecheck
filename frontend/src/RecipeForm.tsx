@@ -8,6 +8,8 @@ import "./JobRow.css"
 import { formatSettingValue, humanizeKey } from "./format"
 import { LockWarning, ParamInput } from "./RunTaskParams"
 import { paramDefaults, paramErrors } from "./paramValues"
+import TaskEstimate from "./TaskEstimate"
+import { formatDurationSpan, type DriveEstimate } from "./taskEstimate"
 
 /** Start a recipe on each drive; resolves to the server's reason if it refused, else null. */
 export type RunRecipe = (
@@ -74,6 +76,15 @@ export default function RecipeForm({ recipe, drives, guids, onRun }: Props) {
     .map(p => drives.find(d => d.guid === p.guid))
     .filter((d): d is Drive => d !== undefined)
   const canRun = current && included.length > 0 && lockedCount === 0 && !running
+  // The last plan's drives, until a newer one comes in (shown faded meanwhile).
+  const estimates: DriveEstimate[] = (preview?.drives ?? [])
+    .filter(d => d.excluded === null && d.estimate)
+    .map(d => ({
+      guid: d.guid,
+      seconds: d.estimate!.seconds > 0 || d.estimate!.complete ? d.estimate!.seconds : null,
+      basis: null,
+      partial: !d.estimate!.complete && d.estimate!.seconds > 0,
+    }))
 
   const dispatch = () => {
     if (!canRun) return
@@ -122,6 +133,8 @@ export default function RecipeForm({ recipe, drives, guids, onRun }: Props) {
             : <PlanGroups preview={preview} drives={drives} />}
       </section>
 
+      <TaskEstimate estimates={estimates} drives={drives} stale={!current}
+        footer="Its steps' times added up: each step's own shows in the plan." />
       {lockedCount > 0 && <LockWarning count={lockedCount} />}
       {current && included.length === 0 && (
         <div className="rt-lock-warning">None of the selected drives can run {recipe.name}.</div>
@@ -149,9 +162,10 @@ export default function RecipeForm({ recipe, drives, guids, onRun }: Props) {
 // History. A step's settings show under it, open to start with; clicking the
 // step folds them.
 function PlanGroups({ preview, drives }: { preview: BatchPreview; drives: Drive[] }) {
+  // Grouped by what runs, not by how long it takes there.
   const groups = new Map<string, BatchPreviewDrive[]>()
   for (const d of preview.drives) {
-    const key = JSON.stringify({ excluded: d.excluded, steps: d.steps })
+    const key = JSON.stringify({ excluded: d.excluded, steps: d.steps?.map(s => ({ ...s, estimate: null })) })
     groups.set(key, [...(groups.get(key) ?? []), d])
   }
   // Drives that take part first, those left out after.
@@ -190,7 +204,9 @@ function PlanGroups({ preview, drives }: { preview: BatchPreview; drives: Drive[
                   {steps.map((step, i) => <span key={i} className={`batch-seg${step.supported ? "" : " skipped"}`} />)}
                 </div>
                 <ol className="batch-steps rt-plan-steps">
-                  {steps.map((step, i) => <PlanStep key={i} step={step} />)}
+                  {steps.map((step, i) => (
+                    <PlanStep key={i} step={step} seconds={group.flatMap(d => d.steps?.[i]?.estimate?.seconds ?? [])} drives={group.length} />
+                  ))}
                 </ol>
               </>
             )}
@@ -202,8 +218,12 @@ function PlanGroups({ preview, drives }: { preview: BatchPreview; drives: Drive[
 }
 
 // One step of a plan, as a batch's step line: its settings open beneath it
-// until the line is clicked.
-function PlanStep({ step }: { step: BatchPreviewStep }) {
+// until the line is clicked. `seconds`: its estimate on each of the group's
+// `drives` drives that has one.
+function PlanStep({ step, seconds, drives }: { step: BatchPreviewStep; seconds: number[]; drives: number }) {
+  const missing = drives - seconds.length
+  const timeTitle = seconds.length === 0 ? "No time estimate"
+    : missing > 0 ? `Estimated time; none for ${missing} of these ${drives} drives` : "Estimated time"
   const [open, setOpen] = useState(true)
   const status = step.supported ? "queued" : "skipped"
   const foldable = step.supported && step.settings.length > 0
@@ -220,6 +240,11 @@ function PlanStep({ step }: { step: BatchPreviewStep }) {
           {!step.supported ? "Skipped: not supported on this drive" : step.check?.description ?? ""}
         </span>
         <span className="queue-right">
+          {step.supported && (
+            <span className="rt-plan-step-time" title={timeTitle}>
+              {seconds.length ? `~${formatDurationSpan(seconds)}` : "—"}
+            </span>
+          )}
           {foldable && <IconChevronRight size={12} className={`rt-plan-caret${open ? " open" : ""}`} />}
         </span>
       </div>

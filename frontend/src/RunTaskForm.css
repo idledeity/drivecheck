@@ -262,3 +262,23 @@
     max-width: none;
   }
 }
+
+/* ── Time estimate (TaskEstimate), above the Run button ── */
+.rt-estimate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.rt-estimate.stale { opacity: 0.55; }
+.rt-estimate-icon { color: var(--t4); flex: none; }
+
+/* A plan step's estimated time, beside its caret. */
+.rt-plan-step-time {
+  font-size: 11px;
+  color: var(--t4);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

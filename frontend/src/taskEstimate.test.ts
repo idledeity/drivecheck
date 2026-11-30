@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import { estimateDetails, estimateSummary, formatApproxDuration, formatDurationSpan, formatFinishTime } from './taskEstimate'
+
+const NOW = new Date(2026, 10, 30, 14, 0).getTime()  // Mon 30 Nov 2026, 14:00 local
+const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+
+describe('formatApproxDuration', () => {
+  it('rounds to what matters at each scale', () => {
+    expect(formatApproxDuration(45)).toBe('45s')
+    expect(formatApproxDuration(125)).toBe('2m')
+    expect(formatApproxDuration(37184)).toBe('10h 20m')
+    expect(formatApproxDuration(327484)).toBe('3d 18h')
+  })
+
+  it('shows a span only when the ends differ', () => {
+    expect(formatDurationSpan([600, 610])).toBe('10m')
+    expect(formatDurationSpan([27627, 70585])).toBe('7h 40m – 19h 36m')
+  })
+})
+
+describe('formatFinishTime', () => {
+  it('gives the day only when it is not today', () => {
+    const later = NOW + 3 * 3600_000
+    expect(formatFinishTime(later, NOW)).toBe(clock(later))
+    const tomorrow = NOW + 20 * 3600_000
+    expect(formatFinishTime(tomorrow, NOW)).toMatch(new RegExp(`^\\S+ ${clock(tomorrow)}$`))
+    const weeks = NOW + 20 * 86400_000
+    expect(formatFinishTime(weeks, NOW)).toContain(', ')
+  })
+})
+
+describe('estimateSummary', () => {
+  it('gives one drive its time and finish', () => {
+    expect(estimateSummary([{ guid: 'a', seconds: 3600, basis: 'x' }], NOW))
+      .toBe(`Takes about 1h 0m · done around ${clock(NOW + 3600_000)}`)
+  })
+
+  it('spans several drives, finishing with the longest, and counts those without one', () => {
+    const text = estimateSummary([
+      { guid: 'a', seconds: 1800, basis: null },
+      { guid: 'b', seconds: 3600, basis: null },
+      { guid: 'c', seconds: null, basis: null },
+    ], NOW)
+    expect(text).toBe(`Takes about 30m – 1h 0m · all done around ${clock(NOW + 3600_000)} · no estimate for 1 drive`)
+  })
+
+  it('says "at least" and gives no finish when the longest leaves steps out', () => {
+    expect(estimateSummary([{ guid: 'a', seconds: 3600, basis: null, partial: true }], NOW)).toBe('Takes at least 1h 0m')
+  })
+
+  it('says when there is nothing to go on', () => {
+    expect(estimateSummary([{ guid: 'a', seconds: null, basis: null }], NOW))
+      .toBe('No time estimate: nothing to go on for this drive yet')
+    expect(estimateSummary([], NOW)).toBeNull()
+  })
+})
+
+describe('estimateDetails', () => {
+  it('is the basis for one drive, and each drive\'s time under its basis for several', () => {
+    expect(estimateDetails([{ guid: 'a', seconds: 60, basis: 'Its Duration setting.' }], g => g)).toBe('Its Duration setting.')
+    expect(estimateDetails([
+      { guid: 'a', seconds: 3600, basis: 'From its last run.' },
+      { guid: 'b', seconds: null, basis: null },
+      { guid: 'c', seconds: 7200, basis: 'From its last run.' },
+      { guid: 'd', seconds: 60, basis: 'Stated.' },
+    ], g => `Drive ${g}`, 'Footer.')).toBe(
+      'From its last run.\n• Drive a: 1h 0m\n• Drive c: 2h 0m\n\nStated.\n• Drive d: 60s\n\n• Drive b: no estimate\n\nFooter.')
+  })
+})
