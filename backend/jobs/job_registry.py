@@ -362,11 +362,15 @@ class JobRegistry:
         if instance is None:
             return None
         progress = instance.get_progress()
-        if progress.eta_seconds is None and progress.percent is not None and job and job.started_at:
-            if 0 < progress.percent < 100:
-                elapsed = (clock.now() - job.started_at).total_seconds()
-                estimated = elapsed * (100 - progress.percent) / progress.percent
-                progress = replace(progress, eta_seconds=estimated)
+        if progress.eta_seconds is None and job and job.started_at:
+            elapsed = (clock.now() - job.started_at).total_seconds()
+            if progress.percent is not None:
+                if 0 < progress.percent < 100:
+                    estimated = elapsed * (100 - progress.percent) / progress.percent
+                    progress = replace(progress, eta_seconds=estimated)
+            elif progress.expected_seconds and elapsed < progress.expected_seconds:
+                # Past the stated duration there's no honest estimate left.
+                progress = replace(progress, eta_seconds=progress.expected_seconds - elapsed)
         return progress
 
     def cancel_job(self, job_id: str) -> bool:

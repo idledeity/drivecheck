@@ -107,10 +107,16 @@ class OperationProgress:
     duration). Left None for operations that can't estimate it themselves —
     JobRegistry.get_progress() then falls back to extrapolating from elapsed
     time (job.started_at) and percent, if percent is available.
+
+    expected_seconds is how long the whole operation should take, when that is
+    known but progress isn't (a SAS Long self-test reports its duration but,
+    without the text read, no percent). With no percent, JobRegistry estimates
+    the time remaining from it and elapsed time instead.
     """
     percent: float | None = None
     message: str | None = None
     eta_seconds: float | None = None
+    expected_seconds: float | None = None
 
 
 class OperationBase(ABC):

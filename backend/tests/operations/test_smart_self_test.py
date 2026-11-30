@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 
 from drives.drive_models import DriveContext, DriveDescriptor, DriveTraits, DriveType
-from drives.tools.smartctl import SmartctlResult
+from drives.tools.smartctl import SelfTestType, SmartctlResult
 from operations.catalog import smart_self_test_base
 from operations.catalog.smart_self_test_base import _log_has_new_entry
 from operations.catalog.smart_self_test_conveyance import SmartSelfTestConveyanceOperation
 from operations.catalog.smart_self_test_long import SmartSelfTestLongOperation
-from operations.catalog.smart_self_test_readers import AtaReader
+from operations.catalog.smart_self_test_readers import AtaReader, ScsiReader
 from operations.catalog.smart_self_test_short import SmartSelfTestShortOperation
 from operations.operation import OperationCancelled, ReattachFailed
 
@@ -85,6 +85,8 @@ def smartctl_script(monkeypatch):
         smart_self_test_base.smartctl, "self_test_start", lambda *_a: SmartctlResult(success=True, message="")
     )
     monkeypatch.setattr(smart_self_test_base.smartctl, "self_test_abort", lambda *_a: SmartctlResult(True, ""))
+    # SAS polls also read `smartctl -l selftest` text; none unless a test sets it.
+    monkeypatch.setattr(smart_self_test_base.smartctl, "self_test_log_text", lambda *_a: None)
     return responses
 
 
@@ -362,3 +364,75 @@ def test_real_exos_long_running_entry_stamped_before_the_start_is_not_ours(smart
     op = SmartSelfTestLongOperation()
     with pytest.raises(ReattachFailed, match="different self-test"):
         op.reattach(_context(DriveType.HDD), {}, {"start_hours": 20967})
+
+
+# ---------------------------------------------------------------------------
+# SAS progress — real output captured during a long self-test (13% remaining)
+# ---------------------------------------------------------------------------
+
+FIXTURES = Path(__file__).parent / "fixtures"
+REAL_SAS_LONG = json.loads((FIXTURES / "smart_sas_long_in_progress.json").read_text())["running"]
+REAL_SAS_LONG_TEXT = (FIXTURES / "smart_sas_long_in_progress_selftest_log.txt").read_text()
+SAS_FINISHED = _scsi([_scsi_entry(result="Completed")])
+
+
+def test_sas_percent_is_read_from_the_selftest_log_text():
+    assert ScsiReader().percent_from_text(REAL_SAS_LONG_TEXT) == 87.0
+
+
+def test_sas_text_without_the_status_line_gives_no_percent():
+    text = "\n".join(l for l in REAL_SAS_LONG_TEXT.splitlines() if not l.startswith("Self-test execution status"))
+    assert ScsiReader().percent_from_text(text) is None
+
+
+def test_sas_long_duration_comes_from_the_drive_short_has_none():
+    reader = ScsiReader()
+    assert reader.expected_seconds(REAL_SAS_LONG, SelfTestType.LONG) == 38632
+    assert reader.expected_seconds(REAL_SAS_LONG, SelfTestType.SHORT) is None
+
+
+def _reattach_sas_long_recording_progress(smartctl_script, monkeypatch, log_text):
+    """Reattach a SAS long test that runs for two polls, then finishes; returns
+    the progress seen at each smartctl -a read, and how often the text was read."""
+    smartctl_script.extend([REAL_SAS_LONG, REAL_SAS_LONG, REAL_SAS_LONG, SAS_FINISHED])
+    op = SmartSelfTestLongOperation()
+    scripted = smart_self_test_base.smartctl.attributes_all
+    seen, text_reads = [], []
+
+    def attributes_all(*args):
+        seen.append(op.get_progress())
+        return scripted(*args)
+
+    def self_test_log_text(*_a):
+        text_reads.append(1)
+        return log_text
+
+    monkeypatch.setattr(smart_self_test_base.smartctl, "attributes_all", attributes_all)
+    monkeypatch.setattr(smart_self_test_base.smartctl, "self_test_log_text", self_test_log_text)
+    result = op.reattach(_context(DriveType.SAS), {}, {"start_hours": 51781})
+    return op, result, seen, len(text_reads)
+
+
+def test_sas_running_poll_reports_percent_from_the_text(smartctl_script, monkeypatch):
+    op, result, seen, text_reads = _reattach_sas_long_recording_progress(smartctl_script, monkeypatch, REAL_SAS_LONG_TEXT)
+    assert result["result"] == "Completed"
+    # Reads: reattach check, two running polls, the finished poll. The text is
+    # read only on the two polls that found the test running.
+    assert text_reads == 2
+    assert seen[-1].percent == 87.0 and seen[-1].expected_seconds is None
+    assert op.get_progress().percent == 100.0 and op.get_progress().expected_seconds is None
+
+
+def test_sas_long_without_text_percent_reports_the_drive_duration(smartctl_script, monkeypatch):
+    _op, _result, seen, _ = _reattach_sas_long_recording_progress(smartctl_script, monkeypatch, None)
+    assert seen[-1].percent is None
+    assert seen[-1].expected_seconds == 38632
+
+
+def test_ata_polls_never_read_the_text(smartctl_script, monkeypatch):
+    def fail(*_a):
+        raise AssertionError("ATA progress is in the JSON")
+    monkeypatch.setattr(smart_self_test_base.smartctl, "self_test_log_text", fail)
+    smartctl_script.extend([_ata([]), _ata([], remaining=50), _ata([_ata_entry()])])
+    _op, result = _run(DriveType.HDD)
+    assert "without error" in result["result"]

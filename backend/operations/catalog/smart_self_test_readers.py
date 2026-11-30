@@ -8,17 +8,21 @@ interface, so SmartSelfTestOperation can run one procedure for all of them:
 
   - ATA (HDD/SSD): `ata_smart_data.self_test.status`, whose `remaining_percent`
     counts down while a test runs, and the `ata_smart_self_test_log` table.
-  - SCSI/SAS: `scsi_self_test_0..N`; only a bool while running (smartctl's JSON
-    has no percent-complete for an in-progress SCSI self-test, confirmed on a
-    live run), so progress stays indeterminate.
+  - SCSI/SAS: `scsi_self_test_0..N`; only a bool while running. smartctl's
+    JSON (7.4) has no percent-complete for an in-progress SCSI self-test, but its
+    text output does ("Self-test execution status: 13% of test remaining"), so
+    the operation reads that from `smartctl -l selftest` while a test runs
+    (progress_in_text / percent_from_text). The drive also states how long a
+    Long test takes (`scsi_extended_self_test_seconds`), a fallback estimate.
   - NVMe: `nvme_self_test_log`, with the running operation's code and percent
     and a table of finished tests.
 
-Readers are pure functions of the JSON: they make no smartctl calls and hold no
-state. Not OperationBase subclasses, so operation_registry.discover() ignores
+Readers are pure functions of smartctl's output: they make no smartctl calls
+and hold no state. Not OperationBase subclasses, so operation_registry.discover() ignores
 this module.
 """
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -46,6 +50,18 @@ class SelfTestReader(ABC):
 
     # Self-test types this interface implements (conveyance is ATA-only).
     test_types: frozenset[SelfTestType]
+    # True if a running test's percent is only in smartctl's text output, so
+    # the operation reads `smartctl -l selftest` for percent_from_text().
+    progress_in_text = False
+
+    def percent_from_text(self, text: str) -> float | None:
+        """Percent complete of a running test, from `smartctl -l selftest` text."""
+        return None
+
+    def expected_seconds(self, data: dict, test_type: SelfTestType) -> float | None:
+        """How long the drive says a test_type test takes, if it says. Only used
+        when there is no percent to estimate from."""
+        return None
 
     @abstractmethod
     def status(self, data: dict) -> Running | Finished:
@@ -139,8 +155,23 @@ def _poh(data: dict) -> int | None:
     return data.get("power_on_time", {}).get("hours")
 
 
+# smartctl's line for a running SCSI self-test, e.g. "Self-test execution status:\t\t13% of test remaining".
+_SCSI_REMAINING = re.compile(r"^Self-test execution status:\s+(\d+)% of test remaining", re.MULTILINE)
+
+
 class ScsiReader(SelfTestReader):
     test_types = frozenset({SelfTestType.SHORT, SelfTestType.LONG})
+    progress_in_text = True
+
+    def percent_from_text(self, text: str) -> float | None:
+        match = _SCSI_REMAINING.search(text)
+        return max(0.0, 100.0 - int(match.group(1))) if match else None
+
+    def expected_seconds(self, data: dict, test_type: SelfTestType) -> float | None:
+        # SCSI only defines a duration for the extended (Long) test.
+        if test_type != SelfTestType.LONG:
+            return None
+        return data.get("scsi_extended_self_test_seconds") or None
 
     def status(self, data: dict) -> Running | Finished:
         entry = data.get("scsi_self_test_0", {})

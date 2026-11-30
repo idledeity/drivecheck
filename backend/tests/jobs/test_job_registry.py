@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -8,7 +8,7 @@ from jobs import job_registry as job_registry_module
 from jobs.job_models import Job, JobStatus
 from jobs.job_registry import JobRegistry
 from operations import job_logs
-from operations.operation import ParamError, ParamSpec
+from operations.operation import OperationProgress, ParamError, ParamSpec
 
 from job_fakes import (
     ControllableOperation, DestructiveOperation, SmartRecorder, drive_context, job_row,
@@ -212,6 +212,25 @@ def test_get_progress_extrapolates_eta_from_percent_and_elapsed():
     assert progress.eta_seconds is not None
     assert progress.eta_seconds >= 0
     ControllableOperation.instances[0].release()
+    wait_until(lambda: job.status == JobStatus.COMPLETED)
+
+
+@pytest.mark.parametrize("expected,remaining", [(3600, 3300), (60, None)])
+def test_get_progress_without_percent_counts_down_the_expected_duration(expected, remaining):
+    # A SAS Long self-test with no readable percent: the drive's stated
+    # duration minus elapsed time, and no estimate once that has passed.
+    registry = make_registry()
+    job = registry.create_jobs(["d1"], "controllable", {})[0]
+    op = ControllableOperation.instances[0]
+    assert op.started.wait(2)
+    op.get_progress = lambda: OperationProgress(expected_seconds=expected)
+    job.started_at -= timedelta(minutes=5)
+    progress = registry.get_progress(job.id)
+    if remaining is None:
+        assert progress.eta_seconds is None
+    else:
+        assert remaining - 5 <= progress.eta_seconds <= remaining
+    op.release()
     wait_until(lambda: job.status == JobStatus.COMPLETED)
 
 

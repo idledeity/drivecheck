@@ -229,7 +229,9 @@ def _job_to_dict(job, batches: dict | None = None):
         "category": job.category,
         "params": job.params,
         "status": job.status.value,
-        "progress": asdict(progress) if progress else {"percent": None, "message": None, "eta_seconds": None},
+        # expected_seconds only feeds the registry's ETA estimate; not part of the API.
+        "progress": ({"percent": progress.percent, "message": progress.message, "eta_seconds": progress.eta_seconds}
+                     if progress else {"percent": None, "message": None, "eta_seconds": None}),
         "result": job.result,
         "summary": _job_summary(job.operation, job.status.value, job.result),
         "settings": _job_settings(job.operation, job.params),

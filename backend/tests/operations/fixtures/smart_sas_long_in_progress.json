@@ -1,0 +1,84 @@
+{
+ "_source": "smartctl -j -a on a real SAS drive (X316_SMBPE06TA07) during `smartctl -t long`, 13% remaining, 2026-11-29; trimmed to the self-test fields",
+ "running": {
+  "device": {
+   "name": "/dev/sdc",
+   "info_name": "/dev/sdc",
+   "type": "scsi",
+   "protocol": "SCSI"
+  },
+  "scsi_model_name": "NETAPP X316_SMBPE06TA07",
+  "power_on_time": {
+   "hours": 51781,
+   "minutes": 31
+  },
+  "scsi_self_test_0": {
+   "code": {
+    "value": 2,
+    "string": "Background long"
+   },
+   "result": {
+    "value": 15,
+    "string": "Self test in progress ..."
+   },
+   "self_test_in_progress": true
+  },
+  "scsi_self_test_1": {
+   "code": {
+    "value": 1,
+    "string": "Background short"
+   },
+   "result": {
+    "value": 0,
+    "string": "Completed"
+   },
+   "power_on_time": {
+    "hours": 51773,
+    "aka": "accumulated_power_on_hours"
+   }
+  },
+  "scsi_self_test_2": {
+   "code": {
+    "value": 1,
+    "string": "Background short"
+   },
+   "result": {
+    "value": 0,
+    "string": "Completed"
+   },
+   "power_on_time": {
+    "hours": 51435,
+    "aka": "accumulated_power_on_hours"
+   }
+  },
+  "scsi_self_test_3": {
+   "code": {
+    "value": 2,
+    "string": "Background long"
+   },
+   "result": {
+    "value": 0,
+    "string": "Completed"
+   },
+   "power_on_time": {
+    "hours": 46434,
+    "aka": "accumulated_power_on_hours"
+   }
+  },
+  "scsi_self_test_4": {
+   "code": {
+    "value": 1,
+    "string": "Background short"
+   },
+   "result": {
+    "value": 0,
+    "string": "Completed"
+   },
+   "power_on_time": {
+    "hours": 46424,
+    "aka": "accumulated_power_on_hours"
+   }
+  },
+  "scsi_extended_self_test_seconds": 38632
+ }
+}

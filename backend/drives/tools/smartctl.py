@@ -137,3 +137,23 @@ def self_test_abort(device_name: str, access_type: str) -> SmartctlResult:
     """smartctl -X: abort whatever SMART self-test is currently running on the drive."""
     logger.info("aborting self-test on %s", device_name)
     return _run_smartctl_action("-X", "-d", access_type, device_name)
+
+
+def self_test_log_text(device_name: str, access_type: str) -> str | None:
+    """smartctl -l selftest, as text: the self-test log plus, on SCSI/SAS, the
+    "Self-test execution status: NN% of test remaining" line for a running
+    test. smartctl 7.4's -j output leaves that percentage out entirely, so this
+    is the only way to read a SAS test's progress. None if smartctl timed out."""
+    args = ["-l", "selftest", "-d", access_type, device_name]
+    logger.debug("smartctl %s", " ".join(args))
+    try:
+        result = subprocess.run(
+            ["sudo", "-n", "smartctl"] + args,
+            capture_output=True,
+            text=True,
+            timeout=get_timeout(),
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("smartctl timed out: %s", " ".join(args))
+        return None
+    return result.stdout

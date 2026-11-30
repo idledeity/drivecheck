@@ -5,7 +5,9 @@ ATA, SCSI/SAS and NVMe self-tests are all started with `smartctl -t`, aborted
 with `smartctl -X` and polled with `smartctl -a -j`; only where that JSON
 reports progress and results differs. That reading is done by the per-interface
 readers in smart_self_test_readers, picked from the drive type, so this one
-class runs the whole procedure for all of them.
+class runs the whole procedure for all of them. SAS is the one exception to
+JSON-only polling: its percent is only in smartctl's text output, so while a SAS
+test runs each poll also reads `smartctl -l selftest`.
 
 `test_type` is left as an abstract property, so this class still has an
 unimplemented abstractmethod and operation_registry.discover() skips it via
@@ -81,6 +83,8 @@ class SmartSelfTestOperation(OperationBase):
     def __init__(self):
         self._cancel_event = threading.Event()
         self._percent: float | None = 0.0
+        # The drive's stated test duration, reported only while there is no percent.
+        self._expected_seconds: float | None = None
         self._message: str | None = "Queued"
         self._start_hours: int | None = None    # power-on-hours at test start (for reattach)
         self._reader: SelfTestReader | None = None
@@ -200,7 +204,13 @@ class SmartSelfTestOperation(OperationBase):
 
             status = reader.status(data)
             if isinstance(status, Running):
-                self._percent, self._message = status.percent, status.message
+                percent = status.percent
+                if percent is None and reader.progress_in_text:
+                    with ProbeTimeout(_SMARTCTL_CALL_TIMEOUT_SECONDS):
+                        text = smartctl.self_test_log_text(device, access_type)
+                    percent = reader.percent_from_text(text) if text else None
+                self._percent, self._message = percent, status.message
+                self._expected_seconds = reader.expected_seconds(data, self.test_type) if percent is None else None
                 self._seen_running = True
                 logger.debug("self-test poll for %s: percent=%s message=%s", device, self._percent, self._message)
                 continue
@@ -230,6 +240,7 @@ class SmartSelfTestOperation(OperationBase):
     def _finalize(self, device: str, finished: Finished) -> dict:
         """Set terminal progress state and return the result dict (or raise on failure)."""
         self._percent = 100.0
+        self._expected_seconds = None
         if finished.passed:
             self._message = "Done"
             logger.info("self-test on %s completed: %s", device, finished.result)
@@ -243,7 +254,7 @@ class SmartSelfTestOperation(OperationBase):
         return {"start_hours": self._start_hours}
 
     def get_progress(self) -> OperationProgress:
-        return OperationProgress(percent=self._percent, message=self._message)
+        return OperationProgress(percent=self._percent, message=self._message, expected_seconds=self._expected_seconds)
 
     def cancel(self) -> None:
         self._cancel_event.set()
