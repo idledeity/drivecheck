@@ -347,6 +347,11 @@ class JobRegistry:
         with self._lock:
             return self._executing.get(guid)
 
+    @property
+    def max_parallel(self) -> int | None:
+        """At most this many jobs run at once (None: one per drive, no cap)."""
+        return self._max_parallel
+
     def list_jobs(self) -> list[Job]:
         """Return a snapshot of all jobs created this session (queued, running, or finished)."""
         with self._lock:

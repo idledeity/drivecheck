@@ -7,8 +7,9 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_file
@@ -28,6 +29,7 @@ from recipes.recipe import Check, RecipeError
 from recipes.recipe_registry import RECIPES, discover as discover_recipes
 from jobs.job_registry import JobRegistry
 from jobs.job_models import JobStatus
+from jobs.queue_estimate import QueuedJob, estimate_starts
 from analysis.health import score_signals
 from analysis.stored_facts import snapshot_extras
 from analysis.drive_history import RANGES as HISTORY_RANGES, build_history
@@ -251,6 +253,8 @@ def _job_to_dict(job, batches: dict | None = None):
         "smart": _smart_summary(job.smart_before, job.smart_after),
         "logs": _job_logs(job.id, job.summary_log),
         "queue_position": job.queue_position,
+        # When a queued job should start; only GET /api/jobs works it out.
+        "estimated_start": None,
         "batch": _batch_info(job.batch_id, job.batch_step, batches),
         "step_check": _step_check(job.step_check),
     }
@@ -647,17 +651,69 @@ def estimate_operation():
     return jsonify({"drives": drives})
 
 
+# How long a job's estimate is reused: GET /api/jobs is polled every few
+# seconds, and working one out reads the drive's report and history.
+_JOB_ESTIMATE_TTL_SECONDS = 60
+_job_estimates: dict[str, tuple[float, float | None]] = {}   # job id → (monotonic time, seconds)
+_job_estimates_lock = threading.Lock()
+
+
+def _job_estimate_seconds(job) -> float | None:
+    """How long a live job should run in all (its operation's estimate), cached briefly."""
+    now = time.monotonic()
+    with _job_estimates_lock:
+        cached = _job_estimates.get(job.id)
+        if cached and now - cached[0] < _JOB_ESTIMATE_TTL_SECONDS:
+            return cached[1]
+    context = collector.get_drive_context(job.drive_guid)
+    op_cls = OPERATIONS.get(job.operation)
+    estimate = _estimate(op_cls, context, job.params, _drive_facts(job.drive_guid)) if context and op_cls else None
+    seconds = estimate["seconds"] if estimate else None
+    with _job_estimates_lock:
+        # Drop entries past their time, so finished jobs don't pile up.
+        for jid in [j for j, (at, _) in _job_estimates.items() if now - at >= _JOB_ESTIMATE_TTL_SECONDS]:
+            del _job_estimates[jid]
+        _job_estimates[job.id] = (now, seconds)
+    return seconds
+
+
+def _queue_starts(jobs) -> dict[str, str | None]:
+    """{queued job id: when it should start (ISO), or None if that can't be
+    estimated} — see jobs.queue_estimate. A running job's time left is its
+    progress ETA, else its estimate less the time it has run so far."""
+    queued = sorted((j for j in jobs if j.status == JobStatus.QUEUED), key=lambda j: j.queue_position or 0)
+    if not queued:
+        return {}
+    now = clock.now()
+    running: dict[str, float | None] = {}
+    for job in jobs:
+        if job.status != JobStatus.RUNNING:
+            continue
+        progress = job_registry.get_progress(job.id)
+        left = progress.eta_seconds if progress else None
+        if left is None and job.started_at:
+            total = _job_estimate_seconds(job)
+            elapsed = (now - job.started_at).total_seconds()
+            left = total - elapsed if total is not None and total > elapsed else None
+        running[job.drive_guid] = left
+    starts = estimate_starts(
+        running, [QueuedJob(j.id, j.drive_guid, _job_estimate_seconds(j)) for j in queued], job_registry.max_parallel)
+    return {jid: None if s is None else clock.iso(now + timedelta(seconds=s)) for jid, s in starts.items()}
+
+
 @app.route("/api/jobs", methods=["GET"])
 def list_jobs():
     jobs = job_registry.list_jobs()
     batches = _batches_for(j.batch_id for j in jobs)
+    starts = _queue_starts(jobs)
     # The registry holds only this session's jobs: after a restart an
     # unfinished batch's steps that ended before it are stored rows only.
     # Add them, so the batch reads the same as before the restart.
     loaded = {j.id for j in jobs}
     active_batches = sorted({j.batch_id for j in jobs if j.batch_id and j.status in (JobStatus.QUEUED, JobStatus.RUNNING)})
     earlier = [r for bid in active_batches for r in db.get_batch_jobs(bid) if r["id"] not in loaded]
-    return jsonify([_job_to_dict(j, batches) for j in jobs] + [_history_row_to_dict(r, batches) for r in earlier])
+    return jsonify([{**_job_to_dict(j, batches), "estimated_start": starts.get(j.id)} for j in jobs]
+                   + [_history_row_to_dict(r, batches) for r in earlier])
 
 
 def _history_row_to_dict(row, batches: dict):
