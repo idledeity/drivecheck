@@ -54,3 +54,69 @@
   outline: none;
 }
 .dcf-typed input:focus { border-color: var(--re); }
+
+/* What's on each drive, under its row. */
+.dcf-targets tr.dcf-findings-row td { border-top: none; padding-top: 0; }
+.dcf-findings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dcf-finding {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--t3);
+}
+.dcf-tier {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--bd2);
+  color: var(--t4);
+}
+.dcf-in_use .dcf-tier {
+  color: var(--re);
+  background: rgba(255, 112, 112, 0.14);
+  border-color: rgba(255, 112, 112, 0.5);
+}
+.dcf-member .dcf-tier {
+  color: rgba(255, 112, 112, 0.8);
+  background: rgba(255, 112, 112, 0.08);
+  border-color: rgba(255, 112, 112, 0.3);
+}
+.dcf-finding-text b { color: var(--t1); font-weight: 600; }
+.dcf-finding-on { color: var(--t4); }
+.dcf-finding-detail { color: var(--t4); }
+
+.confirm-card p.dcf-note { font-size: 11.5px; color: var(--t4); }
+.confirm-card p.dcf-blocked { font-size: 11.5px; color: var(--re); }
+.confirm-card p.dcf-explain { font-size: 11.5px; color: var(--t3); }
+
+/* Step 2: a tick per array member. */
+.dcf-acks {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dcf-ack {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--t2);
+  cursor: pointer;
+}
+.dcf-ack input { accent-color: var(--re); flex-shrink: 0; }
+.dcf-ack-drive { color: var(--t4); }

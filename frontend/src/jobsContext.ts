@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react"
-import type { Job } from "./types"
+import type { Job, StorageAck } from "./types"
 
 export type JobsContextValue = {
   /** App's live /api/jobs list, polled. */
@@ -16,9 +16,9 @@ export type JobsContextValue = {
   /** Move a batch's queued steps, together, one place earlier or later. */
   moveBatch: (batchId: string, direction: "up" | "down") => void
   /** Queue the operation on each drive; resolves to the server's reason if it refused, else null. */
-  runOperation: (guids: string[], operation: string, params: Record<string, unknown>) => Promise<string | null>
+  runOperation: (guids: string[], operation: string, params: Record<string, unknown>, storageAck?: StorageAck) => Promise<string | null>
   /** Start a recipe: one batch per drive. Resolves to the server's reason if it refused, else null. */
-  runRecipe: (guids: string[], recipe: string, params: Record<string, unknown>, stopOnFailure: boolean) => Promise<string | null>
+  runRecipe: (guids: string[], recipe: string, params: Record<string, unknown>, stopOnFailure: boolean, storageAck?: StorageAck) => Promise<string | null>
   /** Count every job finished so far as seen. */
   markJobsSeen: () => void
 }

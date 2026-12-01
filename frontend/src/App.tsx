@@ -12,7 +12,7 @@ import { JobsContext, type JobsContextValue } from "./jobsContext"
 import ConfirmProvider from "./ConfirmProvider"
 import { SmartReadContext, type SmartReadContextValue } from "./smartReadContext"
 import { NotificationsContext, type NotificationsContextValue } from "./notificationsContext"
-import type { Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState } from "./types"
+import type { Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState, StorageAck, StorageCheck } from "./types"
 import { driveColorOrder, driveStyles } from "./charts/drivePalette"
 import "./App.css"
 
@@ -20,6 +20,16 @@ const EMPTY_JOBS: Job[] = []
 const NO_ALERTS: NotificationAlerts = { unacked: {}, drives: {} }
 // Notifications change on SMART reads and task ends, not by the second.
 const ALERTS_POLL_MS = 10_000
+
+// A refused run's reason for the form. A storage refusal (409 with each
+// drive's fresh check) names what it found: the confirm pop-up checked
+// before, so the drive changed since, or its member wasn't ticked.
+function refusalText(body: unknown): string | null {
+  const b = body as { error?: string; storage?: Record<string, StorageCheck>; refused_guids?: string[] } | null
+  if (!b?.error) return null
+  const reasons = (b.refused_guids ?? []).map(g => b.storage?.[g]?.refusal).filter((r): r is string => !!r)
+  return reasons.length > 0 ? `${b.error}. ${reasons.join("; ")}. Press Run to check again.` : b.error
+}
 
 function cmpStr(a: string | null | undefined, b: string | null | undefined) {
   if (a == null && b == null) return 0
@@ -260,11 +270,13 @@ export default function App() {
   const markJobsSeen = () => patchSettings({ jobs_seen_at: toServerIso(Date.now()) })
   const unseen = useUnseenResults(jobsSeenAt, jobs)
 
-  const runOperation = (guids: string[], operation: string, params: Record<string, unknown>) =>
-    postRun("/api/jobs", { guids, operation, params }, "None of the selected drives can run this operation")
+  const runOperation = (guids: string[], operation: string, params: Record<string, unknown>, storageAck?: StorageAck) =>
+    postRun("/api/jobs", { guids, operation, params, ...(storageAck && { storage_ack: storageAck }) },
+      "None of the selected drives can run this operation")
 
-  const runRecipe = (guids: string[], recipe: string, params: Record<string, unknown>, stopOnFailure: boolean) =>
-    postRun("/api/batches", { guids, recipe, params, stop_on_failure: stopOnFailure },
+  const runRecipe = (guids: string[], recipe: string, params: Record<string, unknown>, stopOnFailure: boolean,
+    storageAck?: StorageAck) =>
+    postRun("/api/batches", { guids, recipe, params, stop_on_failure: stopOnFailure, ...(storageAck && { storage_ack: storageAck }) },
       "None of the selected drives can run this recipe")
 
   // Starts jobs (or batches); resolves to the reason the server refused, else null.
@@ -279,7 +291,7 @@ export default function App() {
         // its reason to the form. Only a failed request means it's unreachable.
         if (!r.ok) {
           const body = await r.json().catch(() => null)
-          return (body?.error as string | undefined) ?? `Request failed (HTTP ${r.status})`
+          return refusalText(body) ?? `Request failed (HTTP ${r.status})`
         }
         const created: unknown = await r.json().catch(() => null)
         loadJobs()

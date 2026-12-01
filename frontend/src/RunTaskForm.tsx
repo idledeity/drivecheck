@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { IconPlayerPlay } from "@tabler/icons-react"
-import type { Drive, OperationEstimate, OperationInfo, RecipeInfo } from "./types"
+import type { Drive, OperationEstimate, OperationInfo, RecipeInfo, StorageAck } from "./types"
 import { StubTab } from "./WorkspacePanel"
 import DestructiveConfirmDialog from "./DestructiveConfirmDialog"
 import { LockWarning, ParamInput } from "./RunTaskParams"
@@ -16,7 +16,9 @@ const CATEGORY_ORDER = ["Test", "Scan", "Maintenance", "Debug"]
 // How long the estimate waits for edits to settle before it is fetched again.
 const ESTIMATE_DELAY_MS = 250
 
-export type RunOperation = (guids: string[], operation: string, params: Record<string, unknown>) => Promise<string | null>
+export type RunOperation = (
+  guids: string[], operation: string, params: Record<string, unknown>, storageAck?: StorageAck,
+) => Promise<string | null>
 
 interface Props {
   drives: Drive[]
@@ -162,12 +164,15 @@ function OperationForm({ operation, drives, guids, onRun }: { operation: Operati
   const hasParamErrors = Object.values(errors).some(e => e !== null)
   const estimate = useOperationEstimate(operation.key, guids, paramValues, hasParamErrors)
 
-  const dispatch = () => {
+  const dispatch = (storageAck?: StorageAck) => {
     if (blockedByLock || hasParamErrors) return
     setConfirming(false)
     setRunning(true)
     setRunError(null)
-    onRun(guids, operation.key, paramValues)
+    const run = storageAck && Object.keys(storageAck).length > 0
+      ? onRun(guids, operation.key, paramValues, storageAck)
+      : onRun(guids, operation.key, paramValues)
+    run
       .then(err => setRunError(err))
       .finally(() => setRunning(false))
   }

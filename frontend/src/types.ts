@@ -388,6 +388,37 @@ export type Drive = {
 /** backend drives/locate.py status, plus the server's time (`now`) so the
  *  card's light can blink in step with the drive's whatever the browser's
  *  clock says. */
+/** backend analysis/storage_membership.py: what a drive holds, judged for a
+ *  destructive operation. in_use = refused outright; member = refused unless
+ *  its key is acknowledged; data = a warning only. */
+export type StorageTier = "in_use" | "member" | "data"
+
+export type StorageFinding = {
+  tier: StorageTier
+  /** The disk or partition it's on, e.g. "sdb1". */
+  device: string
+  /** "md RAID array", "ZFS pool", "Mounted filesystem", ... */
+  kind: string
+  name: string | null
+  detail: string
+  /** What an override acknowledges (storage_ack); stable for the same signature. */
+  key: string
+}
+
+/** POST /api/drives/storage-check, per drive: a fresh read, as a destructive request gets it. */
+export type StorageCheck = {
+  tier: StorageTier | null
+  findings: StorageFinding[]
+  refusal: string | null
+  in_use: boolean
+  /** Member keys still to acknowledge. */
+  unacknowledged: string[]
+  read_at: string
+}
+
+/** Acknowledged member keys per drive guid, sent with a destructive request. */
+export type StorageAck = Record<string, string[]>
+
 export type LocateStatus =
   | {
       active: true; started_at: string; ends_at: string

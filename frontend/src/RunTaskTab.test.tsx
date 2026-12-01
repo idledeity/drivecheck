@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RunTaskTab from './RunTaskTab'
 import { makeDrive, routeFetch } from './test/fixtures'
-import type { OperationInfo } from './types'
+import type { OperationInfo, StorageCheck, StorageFinding } from './types'
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn())
@@ -260,6 +260,79 @@ describe('RunTaskTab', () => {
       await userEvent.click(screen.getByRole('button', { name: /^Run$/ }))
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
       expect(onRun).toHaveBeenCalled()
+    })
+
+    describe("what's on the drives", () => {
+      // As the lab's dormant sdb reads (tests/analysis/test_storage_lab.py).
+      const MD: StorageFinding = { tier: 'member', device: 'sdb1', kind: 'md RAID array', name: 'hdd-diag:dclab',
+        detail: 'array not assembled on this host', key: 'sdb1:linux_raid_member:md-uuid' }
+      const LUKS: StorageFinding = { tier: 'member', device: 'sdb3', kind: 'LUKS encrypted volume', name: 'dclab_luks',
+        detail: 'not unlocked on this host', key: 'sdb3:crypto_LUKS:luks-uuid' }
+      const XFS: StorageFinding = { tier: 'data', device: 'sdb5', kind: 'Filesystem', name: 'dclab_xfs',
+        detail: 'xfs, not mounted', key: 'sdb5:xfs:xfs-uuid' }
+      const MOUNTED: StorageFinding = { tier: 'in_use', device: 'sdb4', kind: 'Mounted filesystem', name: 'dclab_btrfs',
+        detail: 'btrfs mounted at /mnt/dclab_btrfs', key: 'sdb4:btrfs:b' }
+
+      const check = (...findings: StorageFinding[]): StorageCheck => ({
+        tier: findings[0]?.tier ?? null, findings, refusal: null,
+        in_use: findings.some(f => f.tier === 'in_use'),
+        unacknowledged: findings.filter(f => f.tier === 'member').map(f => f.key),
+        read_at: '2026-12-01T00:00:00+00:00',
+      })
+
+      async function renderWith(checks: Record<string, StorageCheck>, selected = ['d1']) {
+        const onRun = vi.fn().mockResolvedValue(null)
+        vi.mocked(fetch).mockImplementation(routeFetch({
+          '/api/operations': [SECURE_ERASE], '/api/recipes': [], '/api/drives/storage-check': checks,
+        }))
+        render(<RunTaskTab drives={DRIVES} selected={selected} onRun={onRun} onRunRecipe={vi.fn()} />)
+        await screen.findByRole('heading', { name: 'Secure Erase (shred)' })
+        await userEvent.click(screen.getByRole('button', { name: /^Run$/ }))
+        await screen.findByRole('list', { name: 'On /dev/sdb' })
+        return onRun
+      }
+
+      it('lists the findings under the drive and runs straight away when there is only data', async () => {
+        const onRun = await renderWith({ d1: check(XFS) })
+        const dialog = screen.getByRole('alertdialog')
+        expect(within(dialog).getByRole('list', { name: 'On /dev/sdb' })).toHaveTextContent('Has dataFilesystem dclab_xfs on sdb5 — xfs, not mounted')
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' }))
+        expect(onRun).toHaveBeenCalledWith(['d1'], 'secure_erase', { passes: 1 })
+      })
+
+      it('asks for a tick per array member, then sends them as storage_ack', async () => {
+        const onRun = await renderWith({ d1: check(MD, LUKS, XFS) })
+        const dialog = screen.getByRole('alertdialog')
+        expect(dialog).toHaveTextContent('Array membermd RAID array hdd-diag:dclab on sdb1')
+        expect(dialog).toHaveTextContent('Next: confirm the arrays this would break.')
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Continue' }))
+        expect(onRun).not.toHaveBeenCalled()
+
+        expect(dialog).toHaveTextContent('These partitions belong to an array, pool or encrypted volume')
+        const run = within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' })
+        const ticks = within(dialog).getAllByRole('checkbox')
+        expect(ticks).toHaveLength(2)  // the members, not the plain filesystem
+        await userEvent.click(ticks[0])
+        expect(run).toBeDisabled()
+        await userEvent.click(ticks[1])
+        await userEvent.click(run)
+        expect(onRun).toHaveBeenCalledWith(['d1'], 'secure_erase', { passes: 1 }, { d1: [MD.key, LUKS.key] })
+      })
+
+      it('goes back from the array step without losing the drive list', async () => {
+        await renderWith({ d1: check(MD) })
+        await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+        await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+        expect(screen.getByRole('alertdialog')).toHaveTextContent('destroys all data on this drive')
+      })
+
+      it("refuses a drive that's in use", async () => {
+        const onRun = await renderWith({ d1: check(MOUNTED, MD) })
+        const dialog = screen.getByRole('alertdialog')
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('/dev/sdb is in use and can\'t be erased')
+        expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled()
+        expect(onRun).not.toHaveBeenCalled()
+      })
     })
   })
 

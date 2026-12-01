@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { IconChevronRight, IconPlayerPlay } from "@tabler/icons-react"
-import type { BatchPreview, BatchPreviewDrive, BatchPreviewStep, Drive, ParamSpec, RecipeInfo } from "./types"
+import type { BatchPreview, BatchPreviewDrive, BatchPreviewStep, Drive, ParamSpec, RecipeInfo, StorageAck } from "./types"
 import DestructiveConfirmDialog from "./DestructiveConfirmDialog"
 import DriveChip from "./DriveChip"
 import { STATUS_ICON } from "./jobStatusIcon"
@@ -13,7 +13,7 @@ import { formatDurationSpan, type DriveEstimate } from "./taskEstimate"
 
 /** Start a recipe on each drive; resolves to the server's reason if it refused, else null. */
 export type RunRecipe = (
-  guids: string[], recipe: string, params: Record<string, unknown>, stopOnFailure: boolean,
+  guids: string[], recipe: string, params: Record<string, unknown>, stopOnFailure: boolean, storageAck?: StorageAck,
 ) => Promise<string | null>
 
 // How long the plan waits for edits to settle before it is fetched again.
@@ -86,12 +86,16 @@ export default function RecipeForm({ recipe, drives, guids, onRun }: Props) {
       partial: !d.estimate!.complete && d.estimate!.seconds > 0,
     }))
 
-  const dispatch = () => {
+  const dispatch = (storageAck?: StorageAck) => {
     if (!canRun) return
     setConfirming(false)
     setRunning(true)
     setRunError(null)
-    onRun(included.map(d => d.guid), recipe.key, values, stopOnFailure)
+    const guidsToRun = included.map(d => d.guid)
+    const run = storageAck && Object.keys(storageAck).length > 0
+      ? onRun(guidsToRun, recipe.key, values, stopOnFailure, storageAck)
+      : onRun(guidsToRun, recipe.key, values, stopOnFailure)
+    run
       .then(err => setRunError(err))
       .finally(() => setRunning(false))
   }

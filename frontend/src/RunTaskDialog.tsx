@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react"
 import { createPortal } from "react-dom"
 import { IconX } from "@tabler/icons-react"
-import type { Drive } from "./types"
+import type { Drive, StorageAck } from "./types"
 import { useJobs } from "./jobsContext"
 import RunTaskForm from "./RunTaskForm"
 import "./RunTaskDialog.css"
@@ -29,10 +29,10 @@ export default function RunTaskDialog({ drives, guids, onClose }: Props) {
     if (err === null) onClose()
     return err
   }
-  const run = (g: string[], operation: string, params: Record<string, unknown>) =>
-    runOperation(g, operation, params).then(closeIfQueued)
-  const runBatch = (g: string[], recipe: string, params: Record<string, unknown>, stop: boolean) =>
-    runRecipe(g, recipe, params, stop).then(closeIfQueued)
+  const run = (g: string[], operation: string, params: Record<string, unknown>, ack?: StorageAck) =>
+    (ack ? runOperation(g, operation, params, ack) : runOperation(g, operation, params)).then(closeIfQueued)
+  const runBatch = (g: string[], recipe: string, params: Record<string, unknown>, stop: boolean, ack?: StorageAck) =>
+    (ack ? runRecipe(g, recipe, params, stop, ack) : runRecipe(g, recipe, params, stop)).then(closeIfQueued)
 
   const count = guids.length
   return createPortal(

@@ -126,7 +126,9 @@ describe('Run Task recipes', () => {
     expect(onRunRecipe).not.toHaveBeenCalled()
     const dialog = screen.getByRole('alertdialog')
     expect(within(dialog).getByText(/Stress Test destroys all data on this drive/)).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Run Stress Test' }))
+    const confirm = within(dialog).getByRole('button', { name: 'Run Stress Test' })
+    await waitFor(() => expect(confirm).toBeEnabled())  // once the drive's storage is checked
+    fireEvent.click(confirm)
     expect(onRunRecipe).toHaveBeenCalledWith(['d1'], 'stress', { passes: 1 }, true)
   })
 
