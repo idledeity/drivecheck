@@ -236,6 +236,7 @@ export type Job = {
   smart: JobSmart
   logs: JobLogs
   queue_position: number | null  // run order while queued (0 starts first), else null
+  estimated_start: string | null // when a queued job should start (GET /api/jobs only), if that can be estimated
   batch: JobBatch | null         // the batch this job is a step of, else null (a standalone job)
   step_check: StepCheck | null   // a batch step's pass/fail check on its SMART readings, if any
 }
@@ -273,8 +274,8 @@ export type ParamSpec = {
   min: number | null
   max: number | null
   tooltip?: string | null
-}
   options?: { value: string; label: string }[] | null   // "choice" only, in display order
+}
 
 export type OperationInfo = {
   key: string

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimateDetails, estimateSummary, formatApproxDuration, formatDurationSpan, formatFinishTime } from './taskEstimate'
+import { estimateDetails, estimateSummary, formatApproxDuration, formatDurationSpan, formatFutureTime, queuedTime } from './taskEstimate'
 
 const NOW = new Date(2026, 10, 30, 14, 0).getTime()  // Mon 30 Nov 2026, 14:00 local
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -18,14 +18,14 @@ describe('formatApproxDuration', () => {
   })
 })
 
-describe('formatFinishTime', () => {
+describe('formatFutureTime', () => {
   it('gives the day only when it is not today', () => {
     const later = NOW + 3 * 3600_000
-    expect(formatFinishTime(later, NOW)).toBe(clock(later))
+    expect(formatFutureTime(later, NOW)).toBe(clock(later))
     const tomorrow = NOW + 20 * 3600_000
-    expect(formatFinishTime(tomorrow, NOW)).toMatch(new RegExp(`^\\S+ ${clock(tomorrow)}$`))
+    expect(formatFutureTime(tomorrow, NOW)).toMatch(new RegExp(`^\\S+ ${clock(tomorrow)}$`))
     const weeks = NOW + 20 * 86400_000
-    expect(formatFinishTime(weeks, NOW)).toContain(', ')
+    expect(formatFutureTime(weeks, NOW)).toContain(', ')
   })
 })
 
@@ -65,5 +65,14 @@ describe('estimateDetails', () => {
       { guid: 'd', seconds: 60, basis: 'Stated.' },
     ], g => `Drive ${g}`, 'Footer.')).toBe(
       'From its last run.\n• Drive a: 1h 0m\n• Drive c: 2h 0m\n\nStated.\n• Drive d: 60s\n\n• Drive b: no estimate\n\nFooter.')
+  })
+})
+
+describe('queuedTime', () => {
+  it('gives the estimated start, "soon" when it is due, else when it was queued', () => {
+    const created = new Date(NOW - 3600_000).toISOString()
+    expect(queuedTime(created, new Date(NOW + 2 * 3600_000).toISOString(), NOW).text).toBe(`starts ~${clock(NOW + 2 * 3600_000)}`)
+    expect(queuedTime(created, new Date(NOW - 60_000).toISOString(), NOW).text).toBe('starts soon')
+    expect(queuedTime(created, null, NOW)).toEqual({ text: `queued ${clock(NOW - 3600_000)}`, title: `Queued ${clock(NOW - 3600_000)}; no estimate of when it starts` })
   })
 })

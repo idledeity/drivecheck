@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-react"
 import type { Drive, Job } from "./types"
-import { formatClock, formatDuration, formatRelativeTime, jobResultText } from "./format"
+import { formatDuration, formatRelativeTime, jobResultText } from "./format"
 import { JobDetails } from "./JobDetails"
 import { useEdgeFade } from "./useEdgeFade"
 import { useJobTiming } from "./useJobTiming"
@@ -9,6 +9,8 @@ import DriveChip from "./DriveChip"
 import CancelJobButton from "./CancelJobButton"
 import { STATUS_ICON } from "./jobStatusIcon"
 import { smartRiseNote } from "./smartRises"
+import { queuedTime } from "./taskEstimate"
+import { useNow } from "./useNow"
 import "./JobRow.css"
 
 
@@ -43,6 +45,11 @@ export function JobRow({ job, drive, onCancel, compact = false, step = false, qu
   const smartNote = finished && (job.smart.before || job.smart.after) ? smartRiseNote(job.smart.comparison, true, "this run") : null
 
   const timing = useJobTiming(job)
+  const now = useNow()
+  // A step shows only its start: its batch's row says when it was queued.
+  const waiting = job.status === "queued" && (!step || job.estimated_start !== null)
+    ? queuedTime(job.created_at, job.estimated_start, now)
+    : null
 
   // Mobile/touch only (see JobRow.css) — only fade the message's edge when
   // it's actually scrollable, same as DriveCard's scrollable rows.
@@ -70,7 +77,7 @@ export function JobRow({ job, drive, onCancel, compact = false, step = false, qu
         )}
         {queue?.note && <span className="queue-note">{queue.note}</span>}
         <div className="queue-right">
-          {job.status === "queued" && !step && <span className="queue-time">queued {formatClock(job.created_at)}</span>}
+          {waiting && <span className="queue-time" title={waiting.title}>{waiting.text}</span>}
           {queue && <QueueMoveButtons queue={queue} />}
           {job.finished_at && (
             <span className="queue-time" title={ranFor ? `Ran for ${ranFor}` : undefined}>

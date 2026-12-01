@@ -91,6 +91,7 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
     smart: { before: null, after: null, comparison: null },
     logs: { raw: null, summary: null },
     queue_position: null,
+    estimated_start: null,
     batch: null,
     step_check: null,
     ...overrides,

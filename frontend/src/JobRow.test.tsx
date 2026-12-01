@@ -79,3 +79,22 @@ describe('JobRow', () => {
     expect(document.querySelector('.queue-outcome')).toBeNull()
   })
 })
+
+describe('JobRow queued time', () => {
+  const row = (job: Parameters<typeof makeJob>[0], step = false) =>
+    render(<ConfirmProvider><JobRow job={makeJob(job)} drive={undefined} onCancel={vi.fn()} step={step} /></ConfirmProvider>)
+
+  it('shows when a queued job should start, with when it was queued in the title', () => {
+    row({ status: 'queued', created_at: new Date(Date.now() - 600_000).toISOString(), estimated_start: new Date(Date.now() + 3 * 3600_000).toISOString() })
+    const time = screen.getByText(/^starts ~/)
+    expect(time.title).toMatch(/^Queued .+; estimated start/)
+  })
+
+  it('falls back to when it was queued, and leaves a step without an estimate bare', () => {
+    row({ status: 'queued' })
+    expect(screen.getByText(/^queued /)).toBeInTheDocument()
+    document.body.innerHTML = ''
+    row({ status: 'queued' }, true)
+    expect(screen.queryByText(/^queued |^starts/)).not.toBeInTheDocument()
+  })
+})

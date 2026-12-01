@@ -9,6 +9,8 @@ import { JobRow, QueueMoveButtons, type QueueSlot } from "./JobRow"
 import { STATUS_ICON } from "./jobStatusIcon"
 import { smartRiseNote, smartRises } from "./smartRises"
 import DriveChip from "./DriveChip"
+import { queuedTime } from "./taskEstimate"
+import { useNow as useMinuteNow } from "./useNow"
 import "./JobRow.css"
 
 // A batch as one task row: the same header as a job's (status icon, drive
@@ -37,10 +39,14 @@ export function BatchRow({ steps, drive, onCancel, onCancelBatch, compact = fals
     : `${state.completed} / ${state.total}`
   const outcome = batchOutcome(state, batch.stop_on_failure)
   const bad = state.status === "failed" || state.status === "interrupted"
+  const minuteNow = useMinuteNow()
+  // No step started yet: when the next one should start, else when it was queued.
+  const next = steps.find(j => j.status === "queued") ?? steps[0]
+  const waiting = active && !state.startedAt ? queuedTime(steps[0].created_at, next.estimated_start, minuteNow) : null
   const time = active
     ? state.startedAt
       ? `started ${formatClock(state.startedAt)} · ${formatDuration((now - new Date(state.startedAt).getTime()) / 1000)}`
-      : `queued ${formatClock(steps[0].created_at)}`
+      : waiting!.text
     : state.finishedAt
       ? `${state.startedAt ? `${formatDuration((new Date(state.finishedAt).getTime() - new Date(state.startedAt).getTime()) / 1000)} · ` : ""}${formatRelativeTime(state.finishedAt)}`
       : null
@@ -69,7 +75,7 @@ export function BatchRow({ steps, drive, onCancel, onCancelBatch, compact = fals
           ? <span className="queue-note">{queue.note}</span>
           : outcome && <span className={`queue-outcome${bad ? " bad" : ""}`} title={outcome}>{outcome}</span>}
         <div className="queue-right">
-          {time && <span className="queue-time">{time}</span>}
+          {time && <span className="queue-time" title={waiting?.title}>{time}</span>}
           {queue && <QueueMoveButtons queue={queue} />}
           {active && (
             <button className="queue-cancel" title="Cancel batch" aria-label={`Cancel batch: ${name}`} onClick={cancelBatch}>

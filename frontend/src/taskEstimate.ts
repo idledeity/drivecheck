@@ -1,4 +1,6 @@
-// Estimated task times, as the Run Task form shows them: worked out by the
+import { formatClock } from "./format"
+
+// Estimated task times, as the Run Task form and queued rows show them: worked out by the
 // backend per drive (operations.estimate), summed up here across drives.
 
 /** One drive's estimate for the whole task. `seconds` is null with nothing to
@@ -28,10 +30,10 @@ export function formatDurationSpan(values: number[]): string {
   return lo === hi ? lo : `${lo} – ${hi}`
 }
 
-/** When something ending at `t` ends, relative to `now` (both ms): the clock
- *  time today ("14:05"), with the weekday within the week ("Tue 14:05"), else
- *  with the date ("Dec 8, 14:05"). */
-export function formatFinishTime(t: number, now: number): string {
+/** A time to come (`t`), relative to `now` (both ms): the clock time today
+ *  ("14:05"), with the weekday within the week ("Tue 14:05"), else with the
+ *  date ("Dec 8, 14:05"). */
+export function formatFutureTime(t: number, now: number): string {
   const d = new Date(t)
   const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
   if (d.toDateString() === new Date(now).toDateString()) return time
@@ -52,7 +54,7 @@ export function estimateSummary(estimates: DriveEstimate[], now: number): string
   const parts = [`Takes ${longest.partial ? "at least " : "about "}${formatDurationSpan(seconds)}`]
   // A partial longest says nothing about when everything ends.
   if (!longest.partial) {
-    parts.push(`${known.length > 1 ? "all " : ""}done around ${formatFinishTime(now + longest.seconds! * 1000, now)}`)
+    parts.push(`${known.length > 1 ? "all " : ""}done around ${formatFutureTime(now + longest.seconds! * 1000, now)}`)
   }
   if (missing > 0) parts.push(`no estimate for ${missing} drive${missing === 1 ? "" : "s"}`)
   return parts.join(" · ")
@@ -84,4 +86,16 @@ export function estimateDetails(estimates: DriveEstimate[], name: (guid: string)
   ]
   if (notes.length) lines.push(...(estimates.length > 1 ? [""] : []), ...notes)
   return lines.filter(line => line !== null).join("\n").trim()
+}
+
+/** A queued task's time, for its row: when it should start, if that can be
+ *  estimated, else when it was queued. `title` gives the other one. */
+export function queuedTime(createdAt: string, estimatedStart: string | null, now: number): { text: string; title: string } {
+  const at = formatClock(createdAt)
+  const queued = `Queued ${at}`
+  if (estimatedStart === null) return { text: `queued ${at}`, title: `${queued}; no estimate of when it starts` }
+  const start = new Date(estimatedStart).getTime()
+  // Due now, or overdue: the estimates ahead of it ran long.
+  const text = start - now < 60_000 ? "starts soon" : `starts ~${formatFutureTime(start, now)}`
+  return { text, title: `${queued}; estimated start, from the estimates of the tasks ahead of it` }
 }
