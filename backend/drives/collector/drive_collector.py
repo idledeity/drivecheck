@@ -67,6 +67,7 @@ from drives.drive_models import (
 )
 from drives.collector.probes.vitals.block_device import run as resolve_block_device
 from drives.collector import probe_registry
+from drives.storage_stack import read_storage_facts
 
 logger = logging.getLogger(__name__)
 
@@ -742,9 +743,14 @@ class Collector:
         vitals = DriveVitals(captured_at=clock.now())
         for probe in self._vitals_probes:
             vitals = probe.run(vitals, state)
+        # Built in, not a configurable probe: destructive-operation safety and
+        # the drive card's array warnings read it (analysis.storage_membership).
+        block_device = state.context.block_device
+        storage = read_storage_facts(block_device) if block_device else None
 
         with self._lock:
             state.vitals = vitals
+            state.attachment.storage = storage
             io = vitals.io
             # No rates (no block device, or the first reading) says nothing either way.
             if io.read_iops is not None and io.write_iops is not None:

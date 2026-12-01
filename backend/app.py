@@ -38,6 +38,7 @@ from analysis.smart_detail import build_smart_detail
 from analysis.smart_delta import compare_signals, compare_span
 from analysis.self_tests import build_self_tests, recent_hours
 from analysis.drive_info import build_drive_info
+from analysis.storage_membership import storage_view
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
 from database import db
@@ -332,6 +333,9 @@ def drives():
                 self_tests[ctx.guid], signals.power_on_hours, recent, collector.last_full_read_at(ctx.guid)),
             "stale_after_s": stale_after,
             "is_mounted": state.attachment.is_mounted,
+            # Array/pool membership and in-use findings, judged from the vitals
+            # poll's storage facts (analysis.storage_membership).
+            "storage": storage_view(state.attachment.storage),
             "label": state.label,
             "bay": state.bay,
             "locked": state.locked,

@@ -92,11 +92,77 @@ class DriveContext:
 # ---------------------------------------------------------------------------
 
 @dataclass
+class StorageHolder:
+    """A kernel device stacked on a block device (/sys/class/block/X/holders):
+    an assembled md array or a device-mapper target (LVM, dm-crypt, multipath)."""
+    name: str                          # "md0" | "dm-3" | "bcache0"
+    dm_name: str | None = None         # dm/name — "vg0-data", "luks-…"
+    dm_uuid: str | None = None         # dm/uuid — its prefix says the target: "LVM-", "CRYPT-", "mpath-"
+    md_level: str | None = None        # md/level — "raid5"
+    md_array_state: str | None = None  # md/array_state — "clean", "active", "inactive"
+
+
+@dataclass
+class StorageNode:
+    """One block device node of a drive — the whole disk or a partition — and
+    the signatures and users the kernel and udev report for it. Facts only."""
+    name: str                          # kernel name: "sdi", "sdi1", "nvme0n1p2"
+    is_partition: bool = False
+    # udev's blkid probe (ID_FS_*): what the node's first sectors say it holds.
+    fs_type: str | None = None         # "zfs_member" | "linux_raid_member" | "LVM2_member" | "ext4" | …
+    fs_usage: str | None = None        # "filesystem" | "raid" | "crypto" | "other"
+    fs_version: str | None = None
+    fs_label: str | None = None        # ZFS: the pool name; md: "host:name"
+    fs_uuid: str | None = None
+    # The partition table entry (ID_PART_ENTRY_*), for partitions.
+    part_type: str | None = None       # GPT type GUID (lowercase) or MBR type "0xfd"
+    part_name: str | None = None
+    part_uuid: str | None = None
+    holders: list[StorageHolder] = field(default_factory=list)
+    mountpoints: list[str] = field(default_factory=list)
+    is_swap: bool = False              # listed in /proc/swaps
+    # A device of a mounted btrfs filesystem (/sys/fs/btrfs/<uuid>/devices/<name>):
+    # a multi-device btrfs shows only one device in mountinfo.
+    in_mounted_btrfs: bool = False
+    # Devices in this node's btrfs filesystem, from its own superblock: more than
+    # one means wiping this node breaks a filesystem that spans other devices.
+    btrfs_num_devices: int | None = None
+    # An LVM PV's volume group, from the PV's own on-disk metadata (nothing in
+    # sysfs or udev links a PV that no active LV sits on to its VG).
+    lvm_vg_name: str | None = None
+    lvm_vg_uuid: str | None = None     # without dashes, as in dm uuids ("LVM-<vg><lv>")
+
+
+@dataclass
+class StorageFacts:
+    """What sits on a drive's block device and what holds it (drives.storage_stack).
+    Judged when served (analysis.storage_membership)."""
+    read_at: datetime
+    nodes: list[StorageNode] = field(default_factory=list)  # the disk first, then its partitions
+    # Pools the loaded ZFS module has imported (/proc/spl/kstat/zfs); None when
+    # ZFS isn't loaded — so no pool on this host is imported.
+    imported_zfs_pools: list[str] | None = None
+    # VG uuids (no dashes) with at least one active LV: the "LVM-" dm uuids.
+    active_lvm_vg_uuids: list[str] = field(default_factory=list)
+    # SCSI inquiry vendor/model from sysfs: a hardware RAID controller's virtual
+    # disk names the controller here, not a drive maker.
+    scsi_vendor: str | None = None
+    scsi_model: str | None = None
+    # Opening the disk O_EXCL failed with EBUSY: something holds it (a mount, an
+    # array, another exclusive opener). None when not checked — the periodic read
+    # doesn't, since a held-open probe could make the user's own assemble fail.
+    exclusive_busy: bool | None = None
+
+
+@dataclass
 class DriveAttachment:
     """How the drive is attached to this system."""
     descriptors: list[DriveDescriptor] = field(default_factory=list)
     active_index: int = 0       # index into descriptors; matches context.descriptor
     is_mounted: bool  = False
+    # Signatures and holders on the block device, read each vitals poll; None
+    # before the first read or for a drive without a block device.
+    storage: "StorageFacts | None" = None
 
     @property
     def primary_descriptor(self) -> "DriveDescriptor | None":

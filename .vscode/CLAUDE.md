@@ -460,6 +460,23 @@ How the drive is attached right now — ephemeral.
 - `block_device` — underlying block device name (e.g. `"sdb"`), resolved once at
   discovery time via `lsblk` by matching `traits.serial`; `None` if no match
   (e.g. drives with no serial). Used by the vitals probes for sysfs lookups.
+- `storage` — `StorageFacts`: per node (disk + partitions) the udev blkid
+  signature (`ID_FS_*`, `ID_PART_ENTRY_*`), holders (md / dm), mountpoints, swap;
+  plus imported ZFS pools and SCSI vendor/model. Read by `drives/storage_stack.py`
+  from sysfs, `/run/udev/data`, `/proc` — no subprocess, no root — each vitals
+  tick, built into the collector (not a configurable probe: destructive-op
+  safety depends on it). Facts only; `analysis/storage_membership.py` judges them
+  when served into tiers: `in_use` (mounted, swap, assembled md/dm, imported ZFS,
+  HW RAID virtual disk, O_EXCL busy) refuses destructive ops outright; `member`
+  (array/pool/crypto signature or array partition type, nothing holding it —
+  e.g. an exported ZFS pool) refuses unless the request acknowledges each
+  finding's `key`; `data` (plain filesystem / partition table) only warns.
+  Never periodically O_EXCL-open drives (`check_exclusive` is for the
+  pre-destructive check only): it could make the user's own assemble fail.
+  Two facts need the drive's own bytes — an LVM PV's VG (first 8 KiB) and a
+  btrfs filesystem's device count (superblock at 64 KiB); those reads are
+  cached per signature uuid so the vitals tick never re-reads a parked drive.
+  Test fixtures are real host snapshots (`tests/drives/fixtures/storage/capture.py`).
 
 ### DCSignals
 Drivecheck-normalized health signals. Protocol-agnostic. Mapped from raw data by
