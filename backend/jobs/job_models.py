@@ -73,3 +73,8 @@ class Job:
     batch_id: str | None = None
     batch_step: int | None = None
     step_check: dict | None = None
+    # On a destructive job: the storage finding keys (analysis.storage_membership
+    # member findings) the user confirmed erasing when it was submitted. The drive
+    # is checked again right before the job runs; a member finding not in here
+    # refuses it. None on jobs that don't write to the drive.
+    storage_ack: list[str] | None = None

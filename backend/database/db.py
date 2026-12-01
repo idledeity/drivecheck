@@ -156,7 +156,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     summary_log       TEXT,    -- Job.summary_log: the run's important output lines, or NULL
     batch_id          TEXT,    -- Job.batch_id: the batches row of a recipe's step, else NULL
     batch_step        INTEGER, -- Job.batch_step: the step's index in its drive's plan
-    step_check_json   TEXT     -- Job.step_check: the step's Check as stored data, or NULL
+    step_check_json   TEXT,    -- Job.step_check: the step's Check as stored data, or NULL
+    storage_ack_json  TEXT     -- Job.storage_ack: acknowledged storage finding keys, or NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_drive_guid ON jobs (drive_guid, created_at);
@@ -287,7 +288,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE jobs ADD COLUMN queue_position INTEGER")
     if "summary_log" not in job_cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN summary_log TEXT")
-    for col, col_type in (("batch_id", "TEXT"), ("batch_step", "INTEGER"), ("step_check_json", "TEXT")):
+    for col, col_type in (("batch_id", "TEXT"), ("batch_step", "INTEGER"), ("step_check_json", "TEXT"),
+                          ("storage_ack_json", "TEXT")):
         if col not in job_cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} {col_type}")
     # After the batch_id migration: on an older DB the CREATE INDEX in _SCHEMA
@@ -1024,8 +1026,8 @@ def record_job(job: Job, reattach_data: dict | None = None) -> None:
                 id, drive_guid, operation, category, params_json, status,
                 result_json, error, created_at, started_at, finished_at,
                 reattach_json, smart_before_json, smart_after_json, queue_position,
-                summary_log, batch_id, batch_step, step_check_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                summary_log, batch_id, batch_step, step_check_json, storage_ack_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job.id, job.drive_guid, job.operation, job.category,
@@ -1043,6 +1045,7 @@ def record_job(job: Job, reattach_data: dict | None = None) -> None:
                 job.batch_id,
                 job.batch_step,
                 json.dumps(job.step_check) if job.step_check is not None else None,
+                json.dumps(job.storage_ack) if job.storage_ack is not None else None,
             ),
         )
 

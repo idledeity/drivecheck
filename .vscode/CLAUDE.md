@@ -477,6 +477,17 @@ How the drive is attached right now — ephemeral.
   btrfs filesystem's device count (superblock at 64 KiB); those reads are
   cached per signature uuid so the vitals tick never re-reads a parked drive.
   Test fixtures are real host snapshots (`tests/drives/fixtures/storage/capture.py`).
+  Enforcement (`drives/storage_guard.py` `check_destructive`, a fresh read with
+  the O_EXCL test): destructive `POST /api/jobs` and destructive-recipe
+  `POST /api/batches` answer 409 `{storage: {guid: check}, refused_guids,
+  in_use_guids}` unless every drive passes, given the body's `storage_ack`
+  (`{guid: [finding key]}`); the acknowledged keys are stored on each
+  destructive job (`Job.storage_ack`, `jobs.storage_ack_json`) and
+  `JobRegistry._execute` checks the drive again right before each destructive
+  job runs — a drive that changed while queued fails the job. `POST
+  /api/drives/storage-check {guids}` gives the same fresh check for the
+  confirmation UI. The older mount/O_EXCL check in `LoggedProcessOperation`
+  stays as a last line just before the process starts.
 
 ### DCSignals
 Drivecheck-normalized health signals. Protocol-agnostic. Mapped from raw data by

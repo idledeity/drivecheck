@@ -148,7 +148,7 @@ def test_refusal_and_acknowledgement():
     found = classify(facts(disk(), part(**ZFS_SDI1)))
     key = found[0].key
     assert key == "sdi1:zfs_member:10809989930088562433"
-    assert "ZFS pool 'basin' on sdi1" in refusal_reason(found)
+    assert refusal_reason(found) == "belongs to ZFS pool 'basin' on sdi1 (pool not imported on this host)"
     assert refusal_reason(found, [key]) is None
     assert unacknowledged_members(found, {"sdi1:zfs_member:other"}) == found
 

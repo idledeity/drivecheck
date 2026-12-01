@@ -102,7 +102,7 @@ def refusal_reason(findings: list[StorageFinding], acknowledged=None) -> str | N
         return "is in use: " + "; ".join(describe(f) for f in in_use)
     members = unacknowledged_members(findings, acknowledged)
     if members:
-        return "belongs to " + "; ".join(describe(f) for f in members) + " — confirm the override to erase it"
+        return "belongs to " + "; ".join(describe(f) for f in members)
     return None
 
 

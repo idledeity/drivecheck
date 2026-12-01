@@ -39,6 +39,7 @@ from analysis.smart_delta import compare_signals, compare_span
 from analysis.self_tests import build_self_tests, recent_hours
 from analysis.drive_info import build_drive_info
 from analysis.storage_membership import storage_view
+from drives.storage_guard import check_destructive
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
 from database import db
@@ -88,6 +89,7 @@ job_registry = JobRegistry.from_config(
     get_context=collector.get_drive_context,
     capture_smart=collector.capture_smart,
     is_locked=collector.is_drive_locked,
+    storage_refusal=lambda context, ack: check_destructive(context, ack).refusal,
 )
 locator = Locator()
 notifier = Dispatcher(
@@ -258,6 +260,8 @@ def _job_to_dict(job, batches: dict | None = None):
         "estimated_start": None,
         "batch": _batch_info(job.batch_id, job.batch_step, batches),
         "step_check": _step_check(job.step_check),
+        # Storage finding keys the user confirmed erasing (destructive jobs only).
+        "storage_ack": job.storage_ack,
     }
 
 
@@ -939,6 +943,9 @@ def create_jobs():
     if op_cls is None:
         return jsonify({"error": "unknown operation"}), 404
 
+    storage_ack, error = _storage_ack(body)
+    if error:
+        return error
     if op_cls.destructive:
         locked_guids = [g for g in guids if collector.is_drive_locked(g)]
         if locked_guids:
@@ -946,9 +953,12 @@ def create_jobs():
                 "error": "one or more drives are locked",
                 "locked_guids": locked_guids,
             }), 423
+        contexts = [c for g in guids if (c := collector.get_drive_context(g)) is not None and op_cls.supports(c)]
+        if (refused := _storage_refusals(contexts, storage_ack)) is not None:
+            return refused
 
     try:
-        jobs = job_registry.create_jobs(guids, operation, params)
+        jobs = job_registry.create_jobs(guids, operation, params, storage_ack)
     except ParamError as e:
         return jsonify({"error": f"invalid parameter '{e.field}': {e.message}", "field": e.field}), 400
     if jobs is None:
@@ -1065,6 +1075,53 @@ def _recipe_failure(e: Exception):
     return jsonify({"error": f"the recipe's plan is invalid: {e}"}), 500
 
 
+def _storage_ack(body: dict):
+    """(storage_ack, None) from a destructive request body — {guid: [finding
+    key, …]}, the member findings the user confirmed erasing — or (None, a 400)."""
+    ack = body.get("storage_ack") or {}
+    if not isinstance(ack, dict) or not all(
+            isinstance(keys, list) and all(isinstance(k, str) for k in keys) for keys in ack.values()):
+        return None, (jsonify({"error": "'storage_ack' must map drive guids to lists of finding keys"}), 400)
+    return ack, None
+
+
+def _storage_refusals(contexts, storage_ack: dict):
+    """A 409 response if any of these drives can't take a destructive
+    operation now — in use, or a member finding not acknowledged — else None.
+    The response carries every checked drive's fresh findings, so the UI can
+    show them and ask for the missing acknowledgements in one go."""
+    checks = {c.guid: check_destructive(c, storage_ack.get(c.guid)) for c in contexts}
+    refused = {guid: check for guid, check in checks.items() if check.refusal is not None}
+    if not refused:
+        return None
+    in_use = [g for g, c in refused.items() if c.in_use]
+    logger.info("destructive request refused by storage check: %s",
+                "; ".join(f"{g[:8]} {c.refusal}" for g, c in refused.items()))
+    return jsonify({
+        "error": ("one or more drives are in use" if in_use
+                  else "one or more drives belong to an array, pool or encrypted volume — confirm to erase them"),
+        "storage": {guid: check.to_dict() for guid, check in checks.items()},
+        "refused_guids": list(refused),
+        "in_use_guids": in_use,
+    }), 409
+
+
+@app.route("/api/drives/storage-check", methods=["POST"])
+def storage_check():
+    """A fresh storage check of each drive, as a destructive request would get
+    it: {guid: {tier, findings, refusal, in_use, unacknowledged, read_at}}.
+    Body: guids. For the destructive confirmation, before submitting."""
+    guids = (request.get_json() or {}).get("guids")
+    if not isinstance(guids, list) or not guids:
+        return jsonify({"error": "missing 'guids'"}), 400
+    result = {}
+    for guid in guids:
+        context = collector.get_drive_context(guid)
+        if context is not None:
+            result[guid] = check_destructive(context).to_dict()
+    return jsonify(result)
+
+
 @app.route("/api/batches/preview", methods=["POST"])
 def preview_batches():
     """What POST /api/batches would queue, without queueing it: for each drive,
@@ -1138,12 +1195,27 @@ def create_batches():
     recipe_cls = RECIPES.get(recipe_key)
     if recipe_cls is None:
         return jsonify({"error": "unknown recipe"}), 404
+    storage_ack, error = _storage_ack(request.get_json() or {})
+    if error:
+        return error
     if recipe_cls.destructive:
         locked_guids = [g for g in guids if collector.is_drive_locked(g)]
         if locked_guids:
             return jsonify({"error": "one or more drives are locked", "locked_guids": locked_guids}), 423
+        try:
+            _, plans = job_registry.plan_batches(guids, recipe_key, params)
+        except (ParamError, RecipeError) as e:
+            return _recipe_failure(e)
+        # Every drive the recipe will run on, as for the lock; drives it
+        # leaves out aren't touched. (Each destructive step is checked again
+        # right before it runs.)
+        contexts = [c for p in plans
+                    if p.steps and any(s.supported for s in p.steps)
+                    and (c := collector.get_drive_context(p.guid)) is not None]
+        if (refused := _storage_refusals(contexts, storage_ack)) is not None:
+            return refused
     try:
-        created = job_registry.create_batches(guids, recipe_key, params, stop_on_failure)
+        created = job_registry.create_batches(guids, recipe_key, params, stop_on_failure, storage_ack)
     except (ParamError, RecipeError) as e:
         return _recipe_failure(e)
     if created is None:

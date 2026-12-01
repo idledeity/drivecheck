@@ -99,6 +99,7 @@ class JobRegistry:
         get_context: Callable[[str], DriveContext | None],
         capture_smart: Callable[[str, float], dict | None] | None = None,
         is_locked: Callable[[str], bool | None] | None = None,
+        storage_refusal: Callable[[DriveContext, list[str] | None], str | None] | None = None,
     ):
         self._max_parallel = max_parallel or None  # treat 0 the same as None/missing
         self._get_context = get_context
@@ -106,6 +107,11 @@ class JobRegistry:
         # (DriveCollector.is_drive_locked). Checked again right before each
         # destructive run, since a drive can be locked while its job is queued.
         self._is_locked = is_locked
+        # Why a destructive job must not run on a drive now, given the storage
+        # findings acknowledged at submit (drives.storage_guard), or None. Checked
+        # right before each destructive run: the drive may have been mounted,
+        # assembled or unlocked while the job was queued.
+        self._storage_refusal = storage_refusal
         # Returns a SMART snapshot summary for a drive, reusing a saved one up to
         # max_age seconds old (DriveCollector.capture_smart). Called just before
         # and just after each run; None disables snapshots.
@@ -127,6 +133,7 @@ class JobRegistry:
         get_context: Callable[[str], DriveContext | None],
         capture_smart: Callable[[str, float], dict | None] | None = None,
         is_locked: Callable[[str], bool | None] | None = None,
+        storage_refusal: Callable[[DriveContext, list[str] | None], str | None] | None = None,
     ) -> "JobRegistry":
         """Construct a JobRegistry from the registered jobs.max_parallel cfg value.
 
@@ -138,17 +145,21 @@ class JobRegistry:
             get_context=get_context,
             capture_smart=capture_smart,
             is_locked=is_locked,
+            storage_refusal=storage_refusal,
         )
 
     # ---------------------------------------------------------------------------
     # Public API
     # ---------------------------------------------------------------------------
 
-    def create_jobs(self, guids: list[str], operation_key: str, params: dict) -> list[Job] | None:
+    def create_jobs(self, guids: list[str], operation_key: str, params: dict,
+                    storage_ack: dict[str, list[str]] | None = None) -> list[Job] | None:
         """Create one queued job per drive that supports the operation.
 
         Returns None if operation_key is unknown; raises ParamError if params
-        don't fit the operation's ParamSpecs. Drives that are unknown or
+        don't fit the operation's ParamSpecs. storage_ack: per drive, the storage
+        finding keys confirmed for a destructive operation (Job.storage_ack).
+        Drives that are unknown or
         don't support the operation are silently skipped, so the returned
         list may be shorter than `guids` (or empty).
         """
@@ -179,6 +190,7 @@ class JobRegistry:
                     operation=operation_key,
                     category=op_cls.category,
                     params=dict(merged_params),
+                    storage_ack=list((storage_ack or {}).get(guid, [])) if op_cls.destructive else None,
                 )
                 instance = op_cls()
                 self._prepare_instance(instance, job)
@@ -221,6 +233,7 @@ class JobRegistry:
 
     def create_batches(
         self, guids: list[str], recipe_key: str, params: dict, stop_on_failure: bool | None = None,
+        storage_ack: dict[str, list[str]] | None = None,
     ) -> list[tuple[Batch, list[Job]]] | None:
         """Start a recipe: one Batch per drive, with every step's job queued up front.
 
@@ -249,7 +262,8 @@ class JobRegistry:
                               params=dict(merged_params), stop_on_failure=stop)
                 db.record_batch(batch)
                 self._batches[batch.id] = batch
-                created.append((batch, [self._add_step(batch, index, planned_step)
+                ack = list((storage_ack or {}).get(guid, []))
+                created.append((batch, [self._add_step(batch, index, planned_step, ack)
                                         for index, planned_step in enumerate(planned)]))
             self._dispatch()
         if created:
@@ -259,7 +273,7 @@ class JobRegistry:
             logger.debug("create_batches: no eligible drive(s) for recipe '%s' among %s", recipe_key, guids)
         return created
 
-    def _add_step(self, batch: Batch, index: int, planned_step: PlannedStep) -> Job:
+    def _add_step(self, batch: Batch, index: int, planned_step: PlannedStep, storage_ack: list[str]) -> Job:
         """Create one step's job: queued, or SKIPPED if the drive can't run it.
         Caller holds self._lock."""
         step = planned_step.step
@@ -272,6 +286,7 @@ class JobRegistry:
             batch_id=batch.id,
             batch_step=index,
             step_check=step.check.to_dict() if step.check is not None else None,
+            storage_ack=list(storage_ack) if planned_step.operation.destructive else None,
         )
         self._jobs[job.id] = job
         if planned_step.supported:
@@ -691,6 +706,11 @@ class JobRegistry:
             if (reattach_data is None and instance.destructive
                     and self._is_locked is not None and self._is_locked(job.drive_guid)):
                 raise RuntimeError("drive was locked while this job was queued — unlock it to run this operation")
+            if (reattach_data is None and instance.destructive and self._storage_refusal is not None
+                    and (refusal := self._storage_refusal(context, job.storage_ack)) is not None):
+                raise RuntimeError(
+                    f"{context.block_device_path} {refusal} — checked again before running and refused; "
+                    "it changed since the job was queued, or wasn't confirmed then")
             started = True
             if reattach_data is None and job.smart_before is None:
                 # Not on reattach: the snapshot from before the restart is already saved.
@@ -807,6 +827,7 @@ def _job_from_row(row) -> Job:
         batch_id=row["batch_id"],
         batch_step=row["batch_step"],
         step_check=_json_or_none(row["step_check_json"]),
+        storage_ack=_json_or_none(row["storage_ack_json"]),
     )
 
 

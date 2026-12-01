@@ -394,6 +394,78 @@ def test_the_lock_doesnt_stop_a_non_destructive_job(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Storage check (drives.storage_guard), re-checked when a destructive job starts
+# ---------------------------------------------------------------------------
+
+def _make_storage_registry(monkeypatch, op_cls, refusals: dict[str, str], seen: list):
+    monkeypatch.setattr(job_registry_module, "OPERATIONS", {"op": op_cls})
+    contexts = {g: drive_context(g) for g in ("d1", "d2")}
+
+    def refusal(context, ack):
+        seen.append((context.guid, ack))
+        reason = refusals.get(context.guid)
+        return None if reason is None or reason in (ack or []) else reason
+
+    return JobRegistry(max_parallel=1, get_context=contexts.get, capture_smart=SmartRecorder(),
+                       storage_refusal=refusal)
+
+
+def test_destructive_jobs_carry_the_acknowledged_keys(monkeypatch):
+    registry = _make_storage_registry(monkeypatch, DestructiveOperation, {}, [])
+    jobs = registry.create_jobs(["d1", "d2"], "op", {}, {"d1": ["sdi1:zfs_member:1"]})
+    assert [j.storage_ack for j in jobs] == [["sdi1:zfs_member:1"], []]
+    assert json.loads(job_row(jobs[0].id)["storage_ack_json"]) == ["sdi1:zfs_member:1"]
+    for instance in ControllableOperation.instances:
+        instance.release()
+
+
+def test_non_destructive_jobs_carry_no_acknowledgement(monkeypatch):
+    seen = []
+    registry = _make_storage_registry(monkeypatch, ControllableOperation, {"d1": "is in use"}, seen)
+    job = registry.create_jobs(["d1"], "op", {}, {"d1": ["k"]})[0]
+    assert job.storage_ack is None
+    ControllableOperation.instances[0].release()
+    wait_until(lambda: job.status == JobStatus.COMPLETED)
+    assert seen == []  # never checked: it doesn't write to the drive
+
+
+def test_a_destructive_job_fails_if_its_drive_changed_while_queued(monkeypatch):
+    refusals: dict[str, str] = {}
+    seen = []
+    registry = _make_storage_registry(monkeypatch, DestructiveOperation, refusals, seen)
+    first, queued = registry.create_jobs(["d1", "d2"], "op", {}, {"d2": ["old-key"]})
+
+    refusals["d2"] = "is in use: Mounted filesystem on sdc1 (ext4 mounted at /mnt)"
+    ControllableOperation.instances[0].release()
+    wait_until(lambda: queued.status == JobStatus.FAILED)
+
+    assert "Mounted filesystem on sdc1" in queued.error
+    assert "checked again before running" in queued.error
+    assert not ControllableOperation.instances[1].started.is_set()
+    assert queued.smart_before is None
+    assert ("d2", ["old-key"]) in seen  # checked with what was acknowledged at submit
+    wait_for_row(queued.id, JobStatus.FAILED)
+    assert first.status == JobStatus.COMPLETED
+
+
+def test_an_acknowledged_member_still_runs(monkeypatch):
+    # The fake refuses with its reason unless that reason is acknowledged.
+    registry = _make_storage_registry(monkeypatch, DestructiveOperation, {"d1": "member-key"}, [])
+    job = registry.create_jobs(["d1"], "op", {}, {"d1": ["member-key"]})[0]
+    ControllableOperation.instances[0].release()
+    wait_until(lambda: job.status == JobStatus.COMPLETED)
+
+
+def test_storage_ack_survives_a_restart(monkeypatch):
+    registry = _make_storage_registry(monkeypatch, DestructiveOperation, {}, [])
+    _running, queued = registry.create_jobs(["d1", "d1"], "op", {}, {"d1": ["k1", "k2"]})
+    row = job_row(queued.id)
+    assert job_registry_module._job_from_row(row).storage_ack == ["k1", "k2"]
+    for instance in ControllableOperation.instances:
+        instance.release()
+
+
+# ---------------------------------------------------------------------------
 # Queue order: moving queued jobs, and keeping the order across a restart
 # ---------------------------------------------------------------------------
 
