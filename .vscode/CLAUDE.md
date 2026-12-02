@@ -488,6 +488,13 @@ How the drive is attached right now — ephemeral.
   /api/drives/storage-check {guids}` gives the same fresh check for the
   confirmation UI. The older mount/O_EXCL check in `LoggedProcessOperation`
   stays as a last line just before the process starts.
+  Frontend: `DestructiveConfirmDialog` calls storage-check when it opens and
+  lists findings under each drive; in-use disables it, and members add a
+  second step with a tick per member that becomes `storage_ack`. Findings
+  render through `StorageFindings` (`FindingList`) everywhere: the card's
+  storage indicator (`storageSummary`, which replaced mounted/unmounted) and
+  its popover, the Drive Info Storage section, and the Run Task
+  `StorageWarning` with `DriveChip storageMark`.
 
 ### DCSignals
 Drivecheck-normalized health signals. Protocol-agnostic. Mapped from raw data by

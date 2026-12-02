@@ -162,6 +162,26 @@ describe('state row', () => {
     renderCard({ drive: makeDrive({ is_mounted: false }) })
     expect(screen.getByText('unmounted')).toBeInTheDocument()
   })
+
+  it("names what's on the drive once storage has been read", () => {
+    const finding = (tier: 'in_use' | 'member' | 'data', kind: string) =>
+      ({ tier, device: 'sdb1', kind, name: null, detail: '', key: `sdb1:${kind}` })
+    const storage = (...findings: ReturnType<typeof finding>[]) =>
+      ({ tier: findings[0]?.tier ?? null, findings, read_at: '2026-12-01T00:00:00+00:00' })
+    const cases: [ReturnType<typeof storage>, string][] = [
+      [storage(finding('in_use', 'Mounted filesystem')), 'mounted'],
+      [storage(finding('in_use', 'Active swap')), 'swap'],
+      [storage(finding('in_use', 'md RAID array')), 'in use'],
+      [storage(finding('member', 'ZFS pool')), 'array member'],
+      [storage(finding('data', 'Filesystem')), 'has data'],
+      [storage(), 'empty'],
+    ]
+    for (const [s, label] of cases) {
+      renderCard({ drive: makeDrive({ storage: s }) })
+      expect(screen.getByText(label)).toBeInTheDocument()
+      cleanup()
+    }
+  })
 })
 
 describe('task zone', () => {
@@ -297,6 +317,17 @@ describe('footer signals', () => {
 })
 
 describe('popovers (click-only / no-hover device)', () => {
+  it("lists what's on the drive from the storage state", async () => {
+    renderCard({ drive: makeDrive({ storage: { tier: 'member', read_at: '2026-12-01T00:00:00+00:00', findings: [
+      { tier: 'member', device: 'sdi1', kind: 'ZFS pool', name: 'basin', detail: 'pool not imported on this host', key: 'k1' },
+      { tier: 'data', device: 'sdi2', kind: 'Filesystem', name: null, detail: 'ntfs, not mounted', key: 'k2' },
+    ] } }) })
+    await userEvent.click(screen.getByText('array member'))
+    await waitFor(() => expect(screen.getByText('On this drive')).toBeInTheDocument())
+    expect(screen.getByRole('list')).toHaveTextContent('Array memberZFS pool basin on sdi1 — pool not imported on this host')
+    expect(screen.getByText(/extra confirmation for each array/)).toBeInTheDocument()
+  })
+
   it('opens the task popover on click and shows job details', async () => {
     renderCard({ job: makeJob({
       status: 'running', settings: [{ name: 'passes', label: 'Write/read passes', value: 1 }],

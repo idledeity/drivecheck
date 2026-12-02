@@ -3,7 +3,7 @@ import { IconPlayerPlay } from "@tabler/icons-react"
 import type { Drive, OperationEstimate, OperationInfo, RecipeInfo, StorageAck } from "./types"
 import { StubTab } from "./WorkspacePanel"
 import DestructiveConfirmDialog from "./DestructiveConfirmDialog"
-import { LockWarning, ParamInput } from "./RunTaskParams"
+import { LockWarning, ParamInput, StorageWarning } from "./RunTaskParams"
 import { paramDefaults, paramErrors } from "./paramValues"
 import RecipeForm, { type RunRecipe } from "./RecipeForm"
 import "./RunTaskForm.css"
@@ -191,7 +191,7 @@ function OperationForm({ operation, drives, guids, onRun }: { operation: Operati
         <span className="rt-form-targets-label">Runs on</span>
         <div className="drive-chip-list" aria-label="Target drives">
           {targets.map(d => (
-            <DriveChip key={d.guid} drive={d} blocked={blockedByLock && d.locked} />
+            <DriveChip key={d.guid} drive={d} blocked={blockedByLock && d.locked} storageMark={operation.destructive} />
           ))}
         </div>
       </div>
@@ -206,6 +206,7 @@ function OperationForm({ operation, drives, guids, onRun }: { operation: Operati
       ))}
       {estimate.estimates && <TaskEstimate estimates={estimate.estimates} drives={drives} stale={estimate.stale} />}
       {blockedByLock && <LockWarning count={lockedTargets.length} />}
+      {operation.destructive && <StorageWarning targets={targets} />}
       <button className="rt-run" onClick={handleRun} disabled={running || blockedByLock || hasParamErrors}>
         <IconPlayerPlay size={14} />
         Run

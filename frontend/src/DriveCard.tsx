@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { IconAlertOctagon, IconAlertTriangle, IconArrowDown, IconArrowUp, IconClock, IconLoader2, IconServer, IconTemperature } from "@tabler/icons-react"
+import { IconAlertOctagon, IconAlertTriangle, IconArrowDown, IconArrowUp, IconClock, IconLoader2, IconServer, IconStack2, IconTemperature } from "@tabler/icons-react"
 import type { Drive, Job } from "./types"
 import { SIGNALS, DEFAULT_FOOTER_SIGNALS } from "./signals"
 import SignalValue from "./SignalValue"
@@ -24,6 +24,8 @@ import { canHover, useHoverPopover } from "./useHoverPopover"
 import { useJobTiming } from "./useJobTiming"
 import { useLongPress } from "./useLongPress"
 import Serial from "./Serial"
+import { FindingList } from "./StorageFindings"
+import { storageSummary } from "./storageSummary"
 import DriveTrendPopover from "./DriveTrendPopover"
 import { hasTrend } from "./charts/counters"
 import type { TrendMetric } from "./DriveTrendPopover"
@@ -110,6 +112,8 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
   const { ack } = useNotifications()
   const unreadAlerts = alerts.filter(n => n.acked_at === null)
   const alertTone = worstSeverity(alerts)
+  // What's on the drive, in a word; the findings in its popover.
+  const storage = storageSummary(drive.storage, drive.is_mounted)
 
   // The menu opens at the pointer, where this card's popover would open
   // too, on top of it: close that (and any pending one) first.
@@ -162,6 +166,25 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
     </>,
     tests: <SelfTestPopover drive={drive} reading={smartReading} />,
     locate: <LocatePopover drive={drive} onLocate={onLocate} />,
+    storage: drive.storage && (
+      <div className="dc-storage-pop">
+        <div className="dc-pop-head">
+          <span className="dc-pop-title">On this drive</span>
+          <AsOf at={drive.storage.read_at} className="dc-sv" staleAfterS={drive.stale_after_s.vitals} />
+        </div>
+        {drive.storage.findings.length > 0
+          ? <FindingList findings={drive.storage.findings} />
+          : <div className="dc-storage-note">No partitions, filesystems or array signatures.</div>}
+        {drive.storage.tier === "member" && (
+          <div className="dc-storage-note">
+            Erasing it needs an extra confirmation for each array, pool or encrypted volume.
+          </div>
+        )}
+        {drive.storage.tier === "in_use" && (
+          <div className="dc-storage-note">Destructive tasks are refused while it's in use.</div>
+        )}
+      </div>
+    ),
     alerts: alerts.length > 0 && (
       <div className="dc-alerts-pop">
         <div className="dc-pop-head">
@@ -299,9 +322,9 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
           </>
         )}
         <span className="dc-tsep">·</span>
-        <span className={`dc-mount${drive.is_mounted ? " on" : ""}`}>
-          <span className="dc-mount-dot" />
-          {drive.is_mounted ? "mounted" : "unmounted"}
+        <span className={`dc-mount dc-mount-${storage.tone}${storage.tone === "in_use" ? " on" : ""}`} {...pop.trigger("storage")}>
+          {storage.tone === "member" ? <IconStack2 size={11} aria-hidden="true" /> : <span className="dc-mount-dot" />}
+          {storage.label}
         </span>
         {vitalsStale && vitalsAt && (
           <><span className="dc-tsep">·</span><AsOf className="dc-sv" at={vitalsAt} staleAfterS={drive.stale_after_s.vitals} /></>
@@ -404,7 +427,7 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
 
 // Trend popovers are keyed "trend:<metric>".
 const TREND = "trend:"
-type PopoverKey = "task" | "queued" | "batch" | "last" | "complete" | "health" | "tests" | "locate" | "alerts" | `${typeof TREND}${TrendMetric}`
+type PopoverKey = "task" | "queued" | "batch" | "last" | "complete" | "health" | "tests" | "locate" | "alerts" | "storage" | `${typeof TREND}${TrendMetric}`
 const isTrendKey = (key: PopoverKey): key is `${typeof TREND}${TrendMetric}` => key.startsWith(TREND)
 // Without a color from the grid (e.g. in tests): the first series color.
 const DEFAULT_TREND_STYLE = seriesStyle(0)

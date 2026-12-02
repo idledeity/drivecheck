@@ -178,3 +178,8 @@
 }
 .info-bay-input:focus { outline: none; border-color: var(--cy); }
 .info-bay-cancel { padding: 2px 4px; font-size: 11px; }
+
+/* Storage: under the drive's groups, full width (a finding's detail runs long). */
+.info-storage { margin-top: 10px; }
+.info-storage-body { padding: 4px 6px 2px; }
+.info-storage-note { font-size: 11.5px; color: var(--t4); }

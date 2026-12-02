@@ -1,5 +1,5 @@
 import { IconInfoCircle } from "@tabler/icons-react"
-import type { ParamSpec } from "./types"
+import type { Drive, ParamSpec } from "./types"
 import HoverReveal from "./HoverReveal"
 
 // Param inputs for the Run Task form: an operation's params or a recipe's.
@@ -76,6 +76,26 @@ export function LockWarning({ count }: { count: number }) {
   return (
     <div className="rt-lock-warning">
       {count === 1 ? "1 drive is" : `${count} drives are`} locked — unlock before running a destructive operation.
+    </div>
+  )
+}
+
+/** Destructive targets that are in use (refused) or belong to an array (an
+ *  extra confirmation per array), from each drive's latest storage read. The
+ *  confirm pop-up reads them again, fresh. */
+export function StorageWarning({ targets }: { targets: Drive[] }) {
+  const path = (d: Drive) => d.block_device ?? d.device
+  const inUse = targets.filter(d => d.storage?.tier === "in_use").map(path)
+  const members = targets.filter(d => d.storage?.tier === "member").map(path)
+  if (inUse.length === 0 && members.length === 0) return null
+  return (
+    <div className="rt-lock-warning">
+      {inUse.length > 0 && <div>{inUse.join(", ")} {inUse.length === 1 ? "is" : "are"} in use — a destructive task will be refused.</div>}
+      {members.length > 0 && (
+        <div>
+          {members.join(", ")} {members.length === 1 ? "belongs" : "belong"} to an array, pool or encrypted volume — you'll be asked to confirm each one.
+        </div>
+      )}
     </div>
   )
 }

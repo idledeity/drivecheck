@@ -6,7 +6,7 @@ import DriveChip from "./DriveChip"
 import { STATUS_ICON } from "./jobStatusIcon"
 import "./JobRow.css"
 import { formatSettingValue, humanizeKey } from "./format"
-import { LockWarning, ParamInput } from "./RunTaskParams"
+import { LockWarning, ParamInput, StorageWarning } from "./RunTaskParams"
 import { paramDefaults, paramErrors } from "./paramValues"
 import TaskEstimate from "./TaskEstimate"
 import { formatDurationSpan, type DriveEstimate } from "./taskEstimate"
@@ -140,6 +140,7 @@ export default function RecipeForm({ recipe, drives, guids, onRun }: Props) {
       <TaskEstimate estimates={estimates} drives={drives} stale={!current}
         footer="Its steps' times added up: each step's own shows in the plan." />
       {lockedCount > 0 && <LockWarning count={lockedCount} />}
+      {recipe.destructive && <StorageWarning targets={targets} />}
       {current && included.length === 0 && (
         <div className="rt-lock-warning">None of the selected drives can run {recipe.name}.</div>
       )}
@@ -197,7 +198,7 @@ function PlanGroups({ preview, drives }: { preview: BatchPreview; drives: Drive[
                 {group.map(p => {
                   const drive = drives.find(d => d.guid === p.guid)
                   return drive
-                    ? <DriveChip key={p.guid} drive={drive} blocked={p.locked && p.excluded === null} />
+                    ? <DriveChip key={p.guid} drive={drive} blocked={p.locked && p.excluded === null} storageMark={preview.recipe.destructive && p.excluded === null} />
                     : <span key={p.guid} className="rt-plan-unknown">Unknown drive</span>
                 })}
               </div>

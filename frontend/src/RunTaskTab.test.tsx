@@ -326,6 +326,20 @@ describe('RunTaskTab', () => {
         expect(screen.getByRole('alertdialog')).toHaveTextContent('destroys all data on this drive')
       })
 
+      it('warns on the form and marks the chip before Run, from the latest storage read', async () => {
+        const drives = [
+          makeDrive({ guid: 'd1', block_device: '/dev/sdb', storage: { tier: 'member', findings: [MD], read_at: '2026-12-01T00:00:00+00:00' } }),
+          makeDrive({ guid: 'd2', block_device: '/dev/sda', storage: { tier: 'in_use', findings: [MOUNTED], read_at: '2026-12-01T00:00:00+00:00' } }),
+        ]
+        vi.mocked(fetch).mockImplementation(routeFetch({ '/api/operations': [SECURE_ERASE], '/api/recipes': [] }))
+        render(<RunTaskTab drives={drives} selected={['d1', 'd2']} onRun={vi.fn()} onRunRecipe={vi.fn()} />)
+        await screen.findByRole('heading', { name: 'Secure Erase (shred)' })
+        expect(screen.getByText(/\/dev\/sda is in use — a destructive task will be refused/)).toBeInTheDocument()
+        expect(screen.getByText(/\/dev\/sdb belongs to an array, pool or encrypted volume/)).toBeInTheDocument()
+        expect(screen.getByLabelText('array member')).toBeInTheDocument()
+        expect(screen.getByLabelText('in use')).toBeInTheDocument()
+      })
+
       it("refuses a drive that's in use", async () => {
         const onRun = await renderWith({ d1: check(MOUNTED, MD) })
         const dialog = screen.getByRole('alertdialog')

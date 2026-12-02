@@ -61,3 +61,25 @@ describe('InfoTab bay', () => {
     expect(screen.getByText('Not set')).toBeInTheDocument()
   })
 })
+
+describe('InfoTab storage', () => {
+  const READ_AT = '2026-12-01T00:00:00+00:00'
+
+  it("lists what's on each drive under its groups", async () => {
+    const drive = makeDrive({ guid: 'a', storage: { tier: 'in_use', read_at: READ_AT, findings: [
+      { tier: 'in_use', device: 'sda1', kind: 'Mounted filesystem', name: null, detail: 'ext4 mounted at /', key: 'k1' },
+      { tier: 'data', device: 'sda5', kind: 'Swap signature', name: null, detail: 'not active', key: 'k2' },
+    ] } })
+    render(<InfoTab drives={[drive]} selectedGuids={['a']} />)
+    const section = await screen.findByRole('region', { name: 'Storage' })
+    expect(section).toHaveTextContent('In useMounted filesystem on sda1 — ext4 mounted at /')
+    expect(section).toHaveTextContent('Has dataSwap signature on sda5 — not active')
+  })
+
+  it('says so when the drive is empty, or not read yet', async () => {
+    const { rerender } = render(<InfoTab drives={[makeDrive({ guid: 'a', storage: { tier: null, read_at: READ_AT, findings: [] } })]} selectedGuids={['a']} />)
+    expect(await screen.findByRole('region', { name: 'Storage' })).toHaveTextContent('No partitions, filesystems or array signatures')
+    rerender(<InfoTab drives={[makeDrive({ guid: 'a' })]} selectedGuids={['a']} />)
+    expect(screen.getByRole('region', { name: 'Storage' })).toHaveTextContent('Not read yet.')
+  })
+})

@@ -383,6 +383,8 @@ export type Drive = {
   /** Locate (blinking the activity light by reading in bursts), if running
    *  or recently ended early. */
   locate: LocateStatus | null
+  /** What's on the drive: partitions, filesystems, arrays; null before the first read. */
+  storage: DriveStorage | null
 }
 
 /** backend drives/locate.py status, plus the server's time (`now`) so the
@@ -403,6 +405,14 @@ export type StorageFinding = {
   detail: string
   /** What an override acknowledges (storage_ack); stable for the same signature. */
   key: string
+}
+
+/** Drive.storage: the latest periodic read (vitals poll), judged when served.
+ *  No busy test here: that runs only on the fresh read before a destructive task. */
+export type DriveStorage = {
+  tier: StorageTier | null
+  findings: StorageFinding[]
+  read_at: string
 }
 
 /** POST /api/drives/storage-check, per drive: a fresh read, as a destructive request gets it. */

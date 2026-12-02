@@ -3,7 +3,8 @@ import { createPortal } from "react-dom"
 import { IconAlertTriangle } from "@tabler/icons-react"
 import { formatCapacity } from "./format"
 import Serial from "./Serial"
-import type { Drive, StorageAck, StorageCheck, StorageFinding } from "./types"
+import type { Drive, StorageAck, StorageCheck } from "./types"
+import { FindingList, FindingText } from "./StorageFindings"
 import "./DestructiveConfirmDialog.css"
 
 interface Props {
@@ -13,12 +14,6 @@ interface Props {
   /** Confirmed; carries the array findings the user ticked, per drive. */
   onConfirm: (storageAck: StorageAck) => void
   onCancel: () => void
-}
-
-const TIER_LABEL: Record<StorageFinding["tier"], string> = {
-  in_use: "In use",
-  member: "Array member",
-  data: "Has data",
 }
 
 // Last stop before a destructive operation (or recipe) is dispatched: names every target
@@ -96,14 +91,7 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
                     {checks[d.guid]?.findings.length > 0 && (
                       <tr className="dcf-findings-row">
                         <td colSpan={4}>
-                          <ul className="dcf-findings" aria-label={`On ${drivePath(d)}`}>
-                            {checks[d.guid].findings.map(f => (
-                              <li key={f.key} className={`dcf-finding dcf-${f.tier}`}>
-                                <span className="dcf-tier">{TIER_LABEL[f.tier]}</span>
-                                <FindingText finding={f} />
-                              </li>
-                            ))}
-                          </ul>
+                          <FindingList findings={checks[d.guid].findings} label={`On ${drivePath(d)}`} />
                         </td>
                       </tr>
                     )}
@@ -193,17 +181,6 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
       </div>
     </div>,
     document.body,
-  )
-}
-
-// "md RAID array 'hdd-diag:dclab' on sdb1 — array not assembled on this host"
-function FindingText({ finding: f, showDevice = true }: { finding: StorageFinding; showDevice?: boolean }) {
-  return (
-    <span className="dcf-finding-text">
-      {f.kind}{f.name && <> <b>{f.name}</b></>}
-      {showDevice && <span className="dcf-finding-on"> on {f.device}</span>}
-      {f.detail && <span className="dcf-finding-detail"> — {f.detail}</span>}
-    </span>
   )
 }
 

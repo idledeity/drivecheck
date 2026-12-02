@@ -299,6 +299,13 @@
 .dc-mount      { display: flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--t4); white-space: nowrap; flex-shrink: 0; }
 .dc-mount.on   { font-weight: 600; color: var(--gnb); }
 .dc-mount-dot  { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+/* Colour-neutral: green/red on a card mean health. "mounted"/"in use" keep
+   the old mounted green; an array member is bold with a stack icon. */
+.dc-mount-member { font-weight: 600; color: var(--t1); }
+.dc-mount-none .dc-mount-dot { background: none; border: 1px solid currentColor; width: 4px; height: 4px; }
+.dc-storage-pop { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; width: min(480px, calc(100vw - 48px)); }
+.dc-storage-pop .dc-pop-head { padding: 0 0 2px; }
+.dc-storage-note { font-size: 10.5px; color: var(--t5); }
 
 /* ── Leader line — 2/3 width, left-anchored ── */
 .dc-ldr { position: relative; height: 0; overflow: visible; margin-top: -1px; }

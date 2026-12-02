@@ -1,4 +1,4 @@
-import { IconBarcode, IconLock } from "@tabler/icons-react"
+import { IconBarcode, IconLock, IconStack2 } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import type { Drive } from "./types"
 import { formatCapacity } from "./format"
@@ -11,6 +11,9 @@ interface Props {
   // Marks the chip when the drive's state blocks what's being set up, e.g. a
   // locked drive among the targets of a destructive operation.
   blocked?: boolean
+  // Marks a drive that's in use or belongs to an array (Drive.storage), for
+  // the targets of a destructive task.
+  storageMark?: boolean
   // "auto": full serial, shortened by the container query when space is
   // tight. "tail": always the last four characters, for rows where the chip
   // can't sit in a size container (the full serial stays in the title).
@@ -32,7 +35,7 @@ interface Props {
 // shortens the serial to its last four characters when space is tight, then
 // drops the manufacturer (DriveChip.css). The full details are always in the
 // hover title.
-export default function DriveChip({ drive, blocked = false, serial = "auto", lead, thin = false, short = false }: Props) {
+export default function DriveChip({ drive, blocked = false, storageMark = false, serial = "auto", lead, thin = false, short = false }: Props) {
   const cls = `drive-chip${thin ? " thin" : ""}`
   if (!drive) {
     return (
@@ -53,11 +56,13 @@ export default function DriveChip({ drive, blocked = false, serial = "auto", lea
     ? `${drive.health_status}${drive.health_pct === null ? "" : ` ${drive.health_pct}`}`
     : "Not rated"
   const model = drive.model ?? drive.device
-  const title = [drive.label ? `${drive.label} (${model})` : model, drive.serial, drive.device, capacity, health]
+  const storageTier = storageMark ? drive.storage?.tier : null
+  const storageNote = storageTier === "in_use" ? "In use" : storageTier === "member" ? "Array member" : null
+  const title = [drive.label ? `${drive.label} (${model})` : model, drive.serial, drive.device, capacity, health, storageNote]
     .filter(Boolean)
     .join(" · ")
   return (
-    <span className={`${cls}${blocked ? " blocked" : ""}`} title={title}>
+    <span className={`${cls}${blocked || storageTier === "in_use" ? " blocked" : ""}`} title={title}>
       {lead ?? (
         <span
           className={`drive-chip-health ${HEALTH_CLASS[drive.health_status ?? ""] ?? "none"}`}
@@ -76,6 +81,7 @@ export default function DriveChip({ drive, blocked = false, serial = "auto", lea
         </span>
       )}
       {drive.locked && <IconLock size={11} className="drive-chip-lock" aria-label="locked" />}
+      {storageNote && <IconStack2 size={11} className="drive-chip-lock" aria-label={storageNote.toLowerCase()} />}
     </span>
   )
 }

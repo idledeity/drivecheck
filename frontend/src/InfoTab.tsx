@@ -3,6 +3,8 @@ import type { ReactNode } from "react"
 import { IconPencil } from "@tabler/icons-react"
 import type { Drive } from "./types"
 import AsOf from "./AsOf"
+import { FindingList } from "./StorageFindings"
+import { storageSummary } from "./storageSummary"
 import { DriveChipHeader } from "./DriveChip"
 import { formatInfoValue, unionLayout, useDriveInfo } from "./driveInfo"
 import type { DriveInfo, DriveInfoRow } from "./driveInfo"
@@ -53,9 +55,31 @@ export default function InfoTab({ drives, selectedGuids, onSetBay }: {
         <section key={s.guid} className="info-drive">
           <DriveChipHeader drive={s.drive} className="info-drive-header" />
           <DriveInfoGroups info={s.info} renderValue={bayRenderer(s.drive, onSetBay)} />
+          {s.drive && <StorageInfo drive={s.drive} />}
         </section>
       ))}
     </div>
+  )
+}
+
+/** What's on the drive, from the live drive list (the vitals poll reads it):
+    every finding with its tier, or that there's nothing. */
+function StorageInfo({ drive }: { drive: Drive }) {
+  const storage = drive.storage
+  return (
+    <section className="info-group info-storage" aria-label="Storage">
+      <h3 className="info-group-title">
+        Storage
+        {storage && <AsOf at={storage.read_at} className="info-asof" staleAfterS={drive.stale_after_s.vitals} />}
+      </h3>
+      <div className="info-storage-body">
+        {!storage
+          ? <span className="info-storage-note">Not read yet.</span>
+          : storage.findings.length === 0
+            ? <span className="info-storage-note">No partitions, filesystems or array signatures — {storageSummary(storage, drive.is_mounted).label}.</span>
+            : <FindingList findings={storage.findings} />}
+      </div>
+    </section>
   )
 }
 
