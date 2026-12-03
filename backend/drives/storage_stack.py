@@ -4,7 +4,7 @@ drives.storage_stack — what sits on a drive's block device and what holds it.
 Reads facts only, from files the kernel and udev keep, with no subprocess and no
 root, so it's cheap enough for every vitals poll:
 
-  /sys/class/block/<dev>/[<part>/]dev, holders/, device/{vendor,model}
+  /sys/class/block/<dev>/[<part>/]dev, size, start, partition, holders/, device/{vendor,model}
   /run/udev/data/b<major>:<minor>   udev's blkid results (E:ID_FS_TYPE=… lines)
   /proc/self/mountinfo, /proc/swaps, /proc/spl/kstat/zfs/<pool>/
   /sys/fs/btrfs/<uuid>/devices/     devices of mounted btrfs filesystems
@@ -69,9 +69,11 @@ def read_storage_facts(
             node.btrfs_num_devices = _cached_disk_read(
                 dev_root / node.name, node.fs_uuid, _read_btrfs_num_devices, fresh=check_exclusive)
 
+    disk_dev = _read(disk_dir / "dev")
     return StorageFacts(
         read_at=clock.now(),
         nodes=nodes,
+        part_table_type=_udev_properties(udev_root / f"b{disk_dev}").get("ID_PART_TABLE_TYPE") if disk_dev else None,
         imported_zfs_pools=_imported_zfs_pools(proc_root),
         active_lvm_vg_uuids=_active_lvm_vg_uuids(sys_root),
         scsi_vendor=_read(disk_dir / "device" / "vendor"),
@@ -94,6 +96,9 @@ def _read_node(node_dir: Path, name: str, is_partition: bool, sys_root: Path, ud
     return StorageNode(
         name=name,
         is_partition=is_partition,
+        size_bytes=_sectors(node_dir / "size"),
+        start_bytes=_sectors(node_dir / "start") if is_partition else None,
+        part_number=_int(node_dir / "partition") if is_partition else None,
         fs_type=props.get("ID_FS_TYPE") or None,
         fs_usage=props.get("ID_FS_USAGE") or None,
         fs_version=props.get("ID_FS_VERSION") or None,
@@ -326,6 +331,20 @@ def _read(path: Path, strip: bool = True) -> str | None:
     except OSError:
         return None
     return (text.strip() or None) if strip else text
+
+
+def _int(path: Path) -> int | None:
+    text = _read(path)
+    try:
+        return int(text) if text is not None else None
+    except ValueError:
+        return None
+
+
+def _sectors(path: Path) -> int | None:
+    """A sysfs size or start: 512-byte units, whatever the logical sector size."""
+    n = _int(path)
+    return n * 512 if n is not None else None
 
 
 def _natural_key(name: str) -> tuple:

@@ -407,11 +407,46 @@ export type StorageFinding = {
   key: string
 }
 
+/** backend analysis/storage_layout.py: one row of a drive's layout, in disk order. */
+export type LayoutEntry =
+  | { kind: "free"; start_bytes: number; size_bytes: number }
+  | {
+      kind: "partition" | "whole_disk"
+      device: string
+      number: number | null
+      start_bytes: number | null
+      size_bytes: number | null
+      /** Friendly partition type ("Linux RAID", "Microsoft basic data"); the code if unknown. */
+      type: string | null
+      type_code: string | null
+      /** The GPT partition name. */
+      name: string | null
+      fs_type: string | null
+      /** Filesystem label, or an LVM PV's volume group. */
+      label: string | null
+      mountpoints: string[]
+      /** What's stacked on it: md arrays, dm names. */
+      holders: string[]
+      swap: boolean
+      /** Its worst finding's tier. */
+      tier: StorageTier | null
+      /** An MBR extended partition: holds the logical ones, no space of its own. */
+      extended?: boolean
+    }
+
+export type StorageLayout = {
+  size_bytes: number | null
+  /** "gpt" | "dos"; null without a partition table. */
+  table: string | null
+  entries: LayoutEntry[]
+}
+
 /** Drive.storage: the latest periodic read (vitals poll), judged when served.
  *  No busy test here: that runs only on the fresh read before a destructive task. */
 export type DriveStorage = {
   tier: StorageTier | null
   findings: StorageFinding[]
+  layout?: StorageLayout
   read_at: string
 }
 
@@ -423,6 +458,7 @@ export type StorageCheck = {
   in_use: boolean
   /** Member keys still to acknowledge. */
   unacknowledged: string[]
+  layout?: StorageLayout
   read_at: string
 }
 

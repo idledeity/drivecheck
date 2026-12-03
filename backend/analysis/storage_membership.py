@@ -83,13 +83,15 @@ def unacknowledged_members(findings: list[StorageFinding], acknowledged: set[str
 
 
 def storage_view(facts: StorageFacts | None) -> dict | None:
-    """The API shape: {tier, findings, read_at}. None before the first read."""
+    """The API shape: {tier, findings, layout, read_at}. None before the first read."""
+    from analysis.storage_layout import storage_layout  # it builds on this module
     if facts is None:
         return None
     findings = classify(facts)
     return {
         "tier": worst_tier(findings),
         "findings": [asdict(f) for f in findings],
+        "layout": storage_layout(facts, findings),
         "read_at": clock.iso(facts.read_at),
     }
 

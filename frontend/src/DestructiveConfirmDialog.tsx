@@ -4,7 +4,7 @@ import { IconAlertTriangle } from "@tabler/icons-react"
 import { formatCapacity } from "./format"
 import Serial from "./Serial"
 import type { Drive, StorageAck, StorageCheck } from "./types"
-import { FindingList, FindingText } from "./StorageFindings"
+import { FindingList, FindingText, PartitionTable } from "./StorageFindings"
 import "./DestructiveConfirmDialog.css"
 
 interface Props {
@@ -88,10 +88,12 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
                       <td className="dcf-device">{drivePath(d)}</td>
                       <td>{formatCapacity(d.capacity_bytes)}</td>
                     </tr>
-                    {checks[d.guid]?.findings.length > 0 && (
+                    {checks[d.guid] && (checks[d.guid].layout || checks[d.guid].findings.length > 0) && (
                       <tr className="dcf-findings-row">
                         <td colSpan={4}>
-                          <FindingList findings={checks[d.guid].findings} label={`On ${drivePath(d)}`} />
+                          {checks[d.guid].layout
+                            ? <PartitionTable layout={checks[d.guid].layout!} findings={checks[d.guid].findings} label={`On ${drivePath(d)}`} />
+                            : <FindingList findings={checks[d.guid].findings} label={`On ${drivePath(d)}`} />}
                         </td>
                       </tr>
                     )}

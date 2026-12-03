@@ -36,3 +36,27 @@
 }
 .sf-text b { color: var(--t1); font-weight: 600; }
 .sf-dim { color: var(--t4); }
+
+/* A drive's partitions (PartitionTable). */
+.sf-layout { display: flex; flex-direction: column; gap: 5px; }
+.sf-layout-head { font-size: 11px; color: var(--t3); }
+.sf-parts { width: 100%; border-collapse: collapse; font-size: 11px; }
+.sf-parts th {
+  text-align: left;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--t5);
+  padding: 0 8px 3px 0;
+}
+.sf-parts td {
+  color: var(--t3);
+  padding: 3px 8px 3px 0;
+  border-top: 1px solid var(--bd);
+  vertical-align: top;
+}
+.sf-parts td:nth-child(2) { white-space: nowrap; }
+.sf-parts .sf-item + .sf-item { margin-top: 3px; }
+.sf-device { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; color: var(--t2); white-space: nowrap; }
+.sf-free td { color: var(--t5); font-style: italic; }

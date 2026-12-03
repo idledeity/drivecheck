@@ -9,6 +9,7 @@ the queue is still refused.
 
 from dataclasses import asdict, dataclass
 
+from analysis.storage_layout import storage_layout
 from analysis.storage_membership import IN_USE, StorageFinding, classify, refusal_reason, unacknowledged_members, worst_tier
 from drives.drive_models import DriveContext
 from drives.storage_stack import read_storage_facts
@@ -23,6 +24,7 @@ class StorageCheck:
     in_use: bool                 # refused whatever is acknowledged
     unacknowledged: list[str]    # member keys still to acknowledge
     read_at: str
+    layout: dict | None = None   # analysis.storage_layout, for the confirmation
 
     def to_dict(self) -> dict:
         return {
@@ -31,6 +33,7 @@ class StorageCheck:
             "refusal": self.refusal,
             "in_use": self.in_use,
             "unacknowledged": self.unacknowledged,
+            "layout": self.layout,
             "read_at": self.read_at,
         }
 
@@ -49,4 +52,5 @@ def check_destructive(context: DriveContext, acknowledged: list[str] | None = No
         in_use=any(f.tier == IN_USE for f in findings),
         unacknowledged=[f.key for f in unacknowledged_members(findings, acknowledged)],
         read_at=clock.iso(facts.read_at),
+        layout=storage_layout(facts, findings),
     )

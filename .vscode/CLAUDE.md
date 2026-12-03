@@ -495,6 +495,15 @@ How the drive is attached right now — ephemeral.
   storage indicator (`storageSummary`, which replaced mounted/unmounted) and
   its popover, the Drive Info Storage section, and the Run Task
   `StorageWarning` with `DriveChip storageMark`.
+  Partition layout: `StorageNode` also keeps sysfs `size`/`start` (512-byte
+  units) and `partition`, `StorageFacts.part_table_type` the disk's udev
+  `ID_PART_TABLE_TYPE`; `analysis/storage_layout.py` builds `layout`
+  ({size_bytes, table, entries: partition | free | whole_disk}, each partition
+  with its worst finding's tier) into both `storage` views. Type names come
+  from util-linux (`analysis/partition_types.py` reads `sfdisk --label gpt|dos
+  -T` once per run; `_MISSING` names what it lacks); udev's MBR codes are
+  unpadded ("0x5"), so compare them as numbers. `PartitionTable`
+  (StorageFindings) shows it in the destructive confirm and Drive Info.
 
 ### DCSignals
 Drivecheck-normalized health signals. Protocol-agnostic. Mapped from raw data by

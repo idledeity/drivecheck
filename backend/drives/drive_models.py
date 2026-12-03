@@ -108,6 +108,11 @@ class StorageNode:
     the signatures and users the kernel and udev report for it. Facts only."""
     name: str                          # kernel name: "sdi", "sdi1", "nvme0n1p2"
     is_partition: bool = False
+    # Where it is (sysfs size/start, always in 512-byte units, whatever the
+    # drive's sector size): the disk's size, or a partition's extent.
+    size_bytes: int | None = None
+    start_bytes: int | None = None     # partitions only
+    part_number: int | None = None     # partitions only (sysfs `partition`)
     # udev's blkid probe (ID_FS_*): what the node's first sectors say it holds.
     fs_type: str | None = None         # "zfs_member" | "linux_raid_member" | "LVM2_member" | "ext4" | …
     fs_usage: str | None = None        # "filesystem" | "raid" | "crypto" | "other"
@@ -139,6 +144,7 @@ class StorageFacts:
     Judged when served (analysis.storage_membership)."""
     read_at: datetime
     nodes: list[StorageNode] = field(default_factory=list)  # the disk first, then its partitions
+    part_table_type: str | None = None  # the disk's partition table, udev ID_PART_TABLE_TYPE: "gpt" | "dos"
     # Pools the loaded ZFS module has imported (/proc/spl/kstat/zfs); None when
     # ZFS isn't loaded — so no pool on this host is imported.
     imported_zfs_pools: list[str] | None = None

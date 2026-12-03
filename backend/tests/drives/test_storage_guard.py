@@ -58,7 +58,8 @@ def test_to_dict_shape(lab):
     lab("lab_dormant")
     d = storage_guard.check_destructive(_context("sdb")).to_dict()
     assert d["tier"] == "member"
-    assert set(d) == {"tier", "findings", "refusal", "in_use", "unacknowledged", "read_at"}
+    assert set(d) == {"tier", "findings", "refusal", "in_use", "unacknowledged", "layout", "read_at"}
+    assert [e["device"] for e in d["layout"]["entries"] if e["kind"] == "partition"] == [f"sdb{i}" for i in range(1, 7)]
     assert d["findings"][0]["kind"] == "md RAID array"
 
 

@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 import { IconPencil } from "@tabler/icons-react"
 import type { Drive } from "./types"
 import AsOf from "./AsOf"
-import { FindingList } from "./StorageFindings"
+import { FindingList, PartitionTable } from "./StorageFindings"
 import { storageSummary } from "./storageSummary"
 import { DriveChipHeader } from "./DriveChip"
 import { formatInfoValue, unionLayout, useDriveInfo } from "./driveInfo"
@@ -75,9 +75,11 @@ function StorageInfo({ drive }: { drive: Drive }) {
       <div className="info-storage-body">
         {!storage
           ? <span className="info-storage-note">Not read yet.</span>
-          : storage.findings.length === 0
-            ? <span className="info-storage-note">No partitions, filesystems or array signatures — {storageSummary(storage, drive.is_mounted).label}.</span>
-            : <FindingList findings={storage.findings} />}
+          : storage.layout && (storage.layout.entries.length > 0 || storage.findings.length > 0)
+            ? <PartitionTable layout={storage.layout} findings={storage.findings} />
+            : storage.findings.length === 0
+              ? <span className="info-storage-note">No partitions, filesystems or array signatures — {storageSummary(storage, drive.is_mounted).label}.</span>
+              : <FindingList findings={storage.findings} />}
       </div>
     </section>
   )

@@ -57,7 +57,7 @@ def run(name: str, disks: list[str]) -> None:
 def _node(out: Path, node_dir: Path, rel: str, redact: dict) -> None:
     dst = out / "sys" / rel
     dst.mkdir(parents=True, exist_ok=True)
-    for attr in ("dev", "partition"):
+    for attr in ("dev", "partition", "size", "start"):
         _copy(node_dir / attr, dst / attr)
     for h in sorted((node_dir / "holders").iterdir()):
         _touch(dst / "holders" / h.name)

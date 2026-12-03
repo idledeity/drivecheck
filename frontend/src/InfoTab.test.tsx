@@ -76,6 +76,19 @@ describe('InfoTab storage', () => {
     expect(section).toHaveTextContent('Has dataSwap signature on sda5 — not active')
   })
 
+  it('shows the partition layout when there is one', async () => {
+    const drive = makeDrive({ guid: 'a', storage: { tier: 'data', read_at: READ_AT,
+      findings: [{ tier: 'data', device: 'sde1', kind: 'Filesystem', name: null, detail: 'ntfs, not mounted', key: 'k' }],
+      layout: { size_bytes: 14e12, table: 'dos', entries: [{
+        kind: 'partition', device: 'sde1', number: 1, start_bytes: 1048576, size_bytes: 14e12, type: 'NTFS / exFAT',
+        type_code: '0x07', name: null, fs_type: 'ntfs', label: null, mountpoints: [], holders: [], swap: false, tier: 'data', extended: false,
+      }] } } })
+    render(<InfoTab drives={[drive]} selectedGuids={['a']} />)
+    const section = await screen.findByRole('region', { name: 'Storage' })
+    expect(section).toHaveTextContent('MBR partition table · 14 TB')
+    expect(section).toHaveTextContent('sde114.0 TBNTFS / exFATHas dataFilesystem — ntfs, not mounted')
+  })
+
   it('says so when the drive is empty, or not read yet', async () => {
     const { rerender } = render(<InfoTab drives={[makeDrive({ guid: 'a', storage: { tier: null, read_at: READ_AT, findings: [] } })]} selectedGuids={['a']} />)
     expect(await screen.findByRole('region', { name: 'Storage' })).toHaveTextContent('No partitions, filesystems or array signatures')

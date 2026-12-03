@@ -288,7 +288,7 @@ describe('RunTaskTab', () => {
         render(<RunTaskTab drives={DRIVES} selected={selected} onRun={onRun} onRunRecipe={vi.fn()} />)
         await screen.findByRole('heading', { name: 'Secure Erase (shred)' })
         await userEvent.click(screen.getByRole('button', { name: /^Run$/ }))
-        await screen.findByRole('list', { name: 'On /dev/sdb' })
+        await screen.findByLabelText('On /dev/sdb')
         return onRun
       }
 
@@ -298,6 +298,29 @@ describe('RunTaskTab', () => {
         expect(within(dialog).getByRole('list', { name: 'On /dev/sdb' })).toHaveTextContent('Has dataFilesystem dclab_xfs on sdb5 — xfs, not mounted')
         await userEvent.click(within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' }))
         expect(onRun).toHaveBeenCalledWith(['d1'], 'secure_erase', { passes: 1 })
+      })
+
+      it("shows the drive's partitions with what's on each, and the free space", async () => {
+        const GB = 1e9
+        const part = (device: string, n: number, type: string, fs_type: string | null, label: string | null, tier: StorageCheck['tier']) => ({
+          kind: 'partition' as const, device, number: n, start_bytes: n * GB, size_bytes: GB, type, type_code: null, name: null,
+          fs_type, label, mountpoints: [], holders: [], swap: false, tier, extended: false,
+        })
+        await renderWith({ d1: { ...check(MD, XFS), layout: { size_bytes: 6e12, table: 'gpt', entries: [
+          part('sdb1', 1, 'Linux RAID', 'linux_raid_member', 'hdd-diag:dclab', 'member'),
+          part('sdb5', 5, 'Linux filesystem', 'xfs', 'dclab_xfs', 'data'),
+          part('sdb7', 7, 'EFI system', null, null, null),
+          { kind: 'free', start_bytes: 8 * GB, size_bytes: 5e12 },
+        ] } } })
+        const layout = screen.getByLabelText('On /dev/sdb')
+        expect(layout).toHaveTextContent('GPT partition table · 6 TB')
+        const rows = within(layout).getAllByRole('row').slice(1).map(r => r.textContent)
+        expect(rows).toEqual([
+          'sdb11.0 GBLinux RAIDArray membermd RAID array hdd-diag:dclab — array not assembled on this host',
+          'sdb51.0 GBLinux filesystemHas dataFilesystem dclab_xfs — xfs, not mounted',
+          'sdb71.0 GBEFI systemNo recognised filesystem',
+          '—5.0 TBUnallocated',
+        ])
       })
 
       it('asks for a tick per array member, then sends them as storage_ack', async () => {
