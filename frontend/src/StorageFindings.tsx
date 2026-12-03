@@ -56,6 +56,8 @@ export function PartitionTable({ layout, findings, label, warn = false }: {
   // The entry under the pointer, in the bar or the table: both mark it.
   const [hot, setHot] = useState<string | null>(null)
   const hasBar = layout.entries.some(e => e.kind === "free" || !e.extended)
+  // Only free space: the bar says it all; a table of one "Unallocated" row adds nothing.
+  const hasParts = layout.entries.some(e => e.kind !== "free")
   return (
     <div className="sf-layout" aria-label={label}>
       {/* With a bar, its end cap shows this; the line stays for screen readers. */}
@@ -66,7 +68,8 @@ export function PartitionTable({ layout, findings, label, warn = false }: {
       {/* The table says it all in words; the bar is a picture of it. */}
       <PartitionBar layout={layout} hot={hot} onHot={setHot} decorative warn={warn} />
       {diskFindings.length > 0 && <FindingList findings={diskFindings} />}
-      {layout.entries.length > 0 && (
+      {!hasParts && <div className="sf-layout-none">No partitions.</div>}
+      {hasParts && (
         <table className="sf-parts">
           {/* Fixed widths (StorageFindings.css), so several drives' tables line up. */}
           <colgroup>

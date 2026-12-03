@@ -24,7 +24,7 @@ import { canHover, useHoverPopover } from "./useHoverPopover"
 import { useJobTiming } from "./useJobTiming"
 import { useLongPress } from "./useLongPress"
 import Serial from "./Serial"
-import { FindingList } from "./StorageFindings"
+import { FindingList, PartitionTable } from "./StorageFindings"
 import { storageSummary } from "./storageSummary"
 import DriveTrendPopover from "./DriveTrendPopover"
 import { hasTrend } from "./charts/counters"
@@ -172,17 +172,12 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
           <span className="dc-pop-title">On this drive</span>
           <AsOf at={drive.storage.read_at} className="dc-sv" staleAfterS={drive.stale_after_s.vitals} />
         </div>
-        {drive.storage.findings.length > 0
-          ? <FindingList findings={drive.storage.findings} />
-          : <div className="dc-storage-note">No partitions, filesystems or array signatures.</div>}
-        {drive.storage.tier === "member" && (
-          <div className="dc-storage-note">
-            Erasing it needs an extra confirmation for each array, pool or encrypted volume.
-          </div>
-        )}
-        {drive.storage.tier === "in_use" && (
-          <div className="dc-storage-note">Destructive tasks are refused while it's in use.</div>
-        )}
+        {/* The same bar and table as Drive Info; the plain list only without a layout. */}
+        {drive.storage.layout && (drive.storage.layout.entries.length > 0 || drive.storage.findings.length > 0)
+          ? <PartitionTable layout={drive.storage.layout} findings={drive.storage.findings} />
+          : drive.storage.findings.length > 0
+            ? <FindingList findings={drive.storage.findings} />
+            : <div className="dc-storage-note">No partitions, filesystems or array signatures.</div>}
       </div>
     ),
     alerts: alerts.length > 0 && (
@@ -203,7 +198,11 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
     ),
   }[pop.open && !isTrendKey(pop.open) ? pop.open : "task"]
   const trendMetric = pop.open && isTrendKey(pop.open) ? pop.open.slice(TREND.length) as TrendMetric : null
-  const popoverClass = trendMetric || pop.open === "health" ? " dc-popover-chart" : pop.open === "task" || pop.open === "locate" ? "" : " dc-popover-wide"
+  const popoverClass = trendMetric || pop.open === "health" ? " dc-popover-chart"
+    // A partition table needs a set width (it sits in a size container, which
+    // doesn't count toward fitting the content); a drive without partitions doesn't.
+    : pop.open === "storage" ? ` dc-popover-wide${drive.storage?.layout?.entries.some(e => e.kind !== "free") ? " dc-popover-storage" : ""}`
+    : pop.open === "task" || pop.open === "locate" ? "" : " dc-popover-wide"
   // A value with a chart opens its history: the same chart as Health >
   // Trends, for this drive (DriveTrendPopover).
   const trendTrigger = (metric: TrendMetric) => pop.trigger(`${TREND}${metric}`)

@@ -197,6 +197,7 @@
 /* A drive's partitions (PartitionTable). */
 .sf-layout { display: flex; flex-direction: column; gap: 5px; container: sf-layout / inline-size; }
 .sf-layout-head { font-size: 11px; color: var(--t3); }
+.sf-layout-none { font-size: 11px; color: var(--t4); }
 .sf-parts { width: 100%; border-collapse: collapse; font-size: 11px; line-height: 1.4; table-layout: fixed; }
 /* The same column widths on every drive, so a stack of tables (the destructive
    confirm, Drive Info drive to drive) lines up. Contents takes the rest. */

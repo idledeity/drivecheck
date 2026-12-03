@@ -325,7 +325,20 @@ describe('popovers (click-only / no-hover device)', () => {
     await userEvent.click(screen.getByText('array member'))
     await waitFor(() => expect(screen.getByText('On this drive')).toBeInTheDocument())
     expect(screen.getByRole('list')).toHaveTextContent('Array memberZFS pool basin on sdi1 — pool not imported on this host')
-    expect(screen.getByText(/extra confirmation for each array/)).toBeInTheDocument()
+  })
+
+  it('shows the partition bar and table when the drive has a layout', async () => {
+    const GB = 1e9
+    renderCard({ drive: makeDrive({ storage: { tier: 'data', read_at: '2026-12-01T00:00:00+00:00', findings: [], layout: {
+      size_bytes: 2e12, table: 'gpt', entries: [
+        { kind: 'partition', device: 'sdi1', number: 1, start_bytes: GB, size_bytes: 500 * GB, type: 'Linux filesystem', type_code: null,
+          name: null, fs_type: 'ext4', label: 'photos', mountpoints: [], holders: [], swap: false, tier: 'data', extended: false },
+        { kind: 'free', start_bytes: 501 * GB, size_bytes: 1.4e12 },
+      ] } } }) })
+    await userEvent.click(screen.getByText('has data'))
+    await waitFor(() => expect(screen.getByText('On this drive')).toBeInTheDocument())
+    expect(screen.getByRole('row', { name: /^sdi1/ })).toHaveTextContent('photos')
+    expect(document.querySelector('.dc-storage-pop .sf-bar')).not.toBeNull()
   })
 
   it('opens the task popover on click and shows job details', async () => {

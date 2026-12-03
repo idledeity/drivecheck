@@ -303,7 +303,7 @@
    the old mounted green; an array member is bold with a stack icon. */
 .dc-mount-member { font-weight: 600; color: var(--t1); }
 .dc-mount-none .dc-mount-dot { background: none; border: 1px solid currentColor; width: 4px; height: 4px; }
-.dc-storage-pop { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; width: min(480px, calc(100vw - 48px)); }
+.dc-storage-pop { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
 .dc-storage-pop .dc-pop-head { padding: 0 0 2px; }
 .dc-storage-note { font-size: 10.5px; color: var(--t5); }
 
@@ -596,13 +596,24 @@
 }
 
 /* Job rows and the health overview need more room than the task details. */
+/* Sized to the content, between a floor and a desktop ceiling. */
 .dc-popover-wide {
-  width: min(340px, calc(100vw - 16px));
-  max-width: none;
+  width: max-content;
+  min-width: min(300px, calc(100vw - 16px));
+  max-width: min(560px, calc(100vw - 16px));
   max-height: min(360px, calc(100vh - 16px));
   padding: 6px;
 }
 .dc-popover-wide .queue-row { margin-bottom: 0; }
+/* What's on the drive: the partition bar and table (StorageFindings), which
+   need more room than the other wide pop-overs. */
+.dc-popover-storage {
+  /* Wide enough on desktop for the table's full layout (Contents in its own
+     column, from 600px); a phone gets the two-line rows. */
+  width: min(760px, calc(100vw - 16px));
+  max-width: none;
+  max-height: min(520px, calc(100vh - 16px));
+}
 
 /* A value's history chart (DriveTrendPopover); wide enough for the chart to
    float its readings, and tall enough for health's overview plus chart. */
