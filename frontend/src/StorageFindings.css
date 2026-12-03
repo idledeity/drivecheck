@@ -19,6 +19,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  line-height: 1.3;   /* its own, not the surrounding text's (21px in the confirm) */
   padding: 1px 5px;
   border-radius: 3px;
   border: 1px solid var(--bd2);
@@ -38,9 +39,21 @@
 .sf-dim { color: var(--t4); }
 
 /* A drive's partitions (PartitionTable). */
-.sf-layout { display: flex; flex-direction: column; gap: 5px; }
+.sf-layout { display: flex; flex-direction: column; gap: 5px; container: sf-layout / inline-size; }
 .sf-layout-head { font-size: 11px; color: var(--t3); }
-.sf-parts { width: 100%; border-collapse: collapse; font-size: 11px; }
+.sf-parts { width: 100%; border-collapse: collapse; font-size: 11px; line-height: 1.4; table-layout: fixed; }
+/* The same column widths on every drive, so a stack of tables (the destructive
+   confirm, Drive Info drive to drive) lines up. Contents takes the rest. */
+.sf-col-device { width: 7em; }   /* nvme0n1p12 in the monospace */
+.sf-col-size   { width: 5.5em; } /* 931.5 GB */
+.sf-col-type   { width: 9em; }   /* Linux filesystem */
+.sf-col-tag    { width: 5em; }   /* IN USE */
+.sf-col-name   { width: 9.5em; }  /* hdd-diag:dclab; longer names end in "…" (full in the title) */
+/* Too narrow for those plus a readable Contents (a phone): each partition
+   takes two lines, its fields on the first and Contents full width under them,
+   with alternate partitions shaded to keep the pairs together. A grid with a
+   subgrid per row, so the fields still line up partition to partition. */
+.sf-narrow-label { display: none; }
 .sf-parts th {
   text-align: left;
   font-size: 9.5px;
@@ -56,7 +69,62 @@
   border-top: 1px solid var(--bd);
   vertical-align: top;
 }
-.sf-parts td:nth-child(2) { white-space: nowrap; }
-.sf-parts .sf-item + .sf-item { margin-top: 3px; }
-.sf-device { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; color: var(--t2); white-space: nowrap; }
-.sf-free td { color: var(--t5); font-style: italic; }
+.sf-parts .sf-size-col { white-space: nowrap; text-align: right; }
+.sf-parts .sf-finding + .sf-finding { margin-top: 2px; }
+.sf-parts td.sf-tag-cell { white-space: nowrap; }
+.sf-parts td.sf-name-cell > div {
+  color: var(--t1);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sf-parts .sf-tier { display: inline-block; }
+.sf-parts .sf-no-name { color: var(--t4); font-weight: 400; }
+.sf-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.sf-device { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sf-free td { font-style: italic; }
+
+/* Narrow layout (see above); last, so it overrides the rules for the wide table. */
+@container sf-layout (max-width: 600px) {
+  .sf-parts {
+    display: grid;
+    /* Part, tag, Name, Type, Size. Name and Type share the width left over,
+       each growing toward its full width at the same rate; short of room,
+       Type wraps and Name ends in "…" (full in the title). */
+    grid-template-columns: max-content max-content minmax(0, auto) auto max-content;
+    font-size: 10.5px;   /* a size down from the wide table's 11px */
+  }
+  .sf-parts th, .sf-parts .sf-tier { font-size: 9px; }
+  .sf-parts colgroup { display: none; }
+  .sf-parts thead, .sf-parts tbody { display: contents; }
+  .sf-parts tr {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    padding: 3px 6px;
+    border-radius: 4px;
+  }
+  .sf-parts tbody tr:nth-child(odd) { background: rgba(255, 255, 255, 0.04); }
+  .sf-parts td, .sf-parts th { border-top: none; padding: 1px 6px 1px 0; }
+  .sf-parts th { padding-bottom: 2px; }
+  .sf-parts .sf-size-col { padding-right: 0; }
+  /* Contents, full width on the second line, needs no heading of its own. */
+  .sf-parts th.sf-contents-col { display: none; }
+  /* "Partition" would set the column wider than sdb1. */
+  .sf-wide-label { display: none; }
+  .sf-narrow-label { display: inline; }
+  /* contain: so its long line doesn't widen the columns above it. */
+  .sf-parts td.sf-contents-col { grid-column: 1 / -1; padding-right: 0; contain: inline-size; }
+  .sf-parts td.sf-free-label { grid-column: 2 / 5; }
+  .sf-parts .sf-free .sf-contents-col { display: none; }
+  .sf-parts td { min-width: 0; }
+}
+abbr.sf-narrow-label { text-decoration: none; }

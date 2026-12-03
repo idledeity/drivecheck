@@ -1,58 +1,70 @@
 import { Fragment, useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { IconAlertTriangle } from "@tabler/icons-react"
-import { formatCapacity } from "./format"
-import Serial from "./Serial"
-import type { Drive, StorageAck, StorageCheck } from "./types"
-import { FindingList, FindingText, PartitionTable } from "./StorageFindings"
+import DriveChip from "./DriveChip"
+import type { Drive, StorageAck, StorageCheck, StorageFinding } from "./types"
+import { FindingList, PartitionTable } from "./StorageFindings"
 import "./DestructiveConfirmDialog.css"
 
 interface Props {
   /** What runs: an operation's name or a recipe's. */
   name: string
   targets: Drive[]
-  /** Confirmed; carries the array findings the user ticked, per drive. */
+  /** Confirmed; carries the array members being erased anyway, per drive. */
   onConfirm: (storageAck: StorageAck) => void
   onCancel: () => void
 }
 
 // Last stop before a destructive operation (or recipe) is dispatched: names every target
-// by what identifies it physically (model, serial, device path, capacity),
+// by what identifies it physically (the drive chip: model, serial, capacity;
+// and its device path),
 // since a label or "3 drives" is easy to misread. With more than one target
 // the drive count has to be typed, so a stray Enter can't confirm a mass erase.
 //
 // It also checks what's on each drive (POST /api/drives/storage-check) and
 // lists it under the drive. A drive in use can't be erased at all. A drive
-// that belongs to an array, pool or encrypted volume needs a second step:
-// a tick for each one, sent as storage_ack (the server refuses without).
+// that belongs to an array, pool or encrypted volume is erased only when the
+// user goes ahead anyway: its members are sent as storage_ack (the server
+// refuses without).
+//
+// Several drives, or any array member, need the counts typed (drives, and
+// partitions), next to Run, as the summary line states them; a stray Enter
+// can't confirm.
 // Uses the shared confirm-scrim / confirm-card styles (SettingsOverlay.css).
 export default function DestructiveConfirmDialog({ name, targets, onConfirm, onCancel }: Props) {
-  const needsTypedCount = targets.length > 1
-  const [typed, setTyped] = useState("")
-  const countTyped = !needsTypedCount || typed.trim() === String(targets.length)
+  const [typedDrives, setTypedDrives] = useState("")
+  const [typedParts, setTypedParts] = useState("")
   const storage = useStorageCheck(targets.map(d => d.guid))
-  const [step, setStep] = useState<"erase" | "arrays">("erase")
-  const [ticked, setTicked] = useState<Set<string>>(new Set())
 
   const checks = storage.status === "done" ? storage.checks : {}
   const inUse = targets.filter(d => checks[d.guid]?.in_use)
-  const members = targets.flatMap(d =>
-    (checks[d.guid]?.findings ?? [])
-      .filter(f => f.tier === "member" && checks[d.guid].unacknowledged.includes(f.key))
-      .map(f => ({ drive: d, finding: f })))
-  const tickId = (guid: string, key: string) => `${guid} ${key}`
-  const allTicked = members.every(m => ticked.has(tickId(m.drive.guid, m.finding.key)))
-  const canContinue = countTyped && storage.status !== "checking" && inUse.length === 0
-
-  const confirm = () => {
-    const ack: StorageAck = {}
-    for (const m of members) (ack[m.drive.guid] ??= []).push(m.finding.key)
-    onConfirm(ack)
+  // The array members each drive needs acknowledged. None on a drive in use:
+  // it can't be erased either way.
+  const memberFindings = (d: Drive): StorageFinding[] => {
+    const c = checks[d.guid]
+    if (!c || c.in_use) return []
+    return c.findings.filter(f => f.tier === "member" && c.unacknowledged.includes(f.key))
   }
-  const next = () => {
-    if (!canContinue) return
-    if (members.length > 0) setStep("arrays")
-    else confirm()
+  const members = targets.flatMap(memberFindings)
+  const partitions = targets.reduce((n, d) => n + partitionCount(checks[d.guid]), 0)
+  // Which counts have to be typed: the drives when there are several, the
+  // partitions when there are any and either several drives or an array member.
+  const checked = storage.status !== "checking"
+  const askDrives = checked && targets.length > 1
+  const askParts = checked && partitions > 0 && (targets.length > 1 || members.length > 0)
+  const needsTyped = askDrives || askParts
+  const drivesOk = typedDrives.trim() === String(targets.length)
+  const partsOk = typedParts.trim() === String(partitions)
+  const canRun = checked && inUse.length === 0 && (!askDrives || drivesOk) && (!askParts || partsOk)
+
+  const run = () => {
+    if (!canRun) return
+    const ack: StorageAck = {}
+    for (const d of targets) {
+      const keys = memberFindings(d).map(f => f.key)
+      if (keys.length > 0) ack[d.guid] = keys
+    }
+    onConfirm(ack)
   }
 
   useEffect(() => {
@@ -66,124 +78,140 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
   return createPortal(
     <div className="confirm-scrim" onClick={e => e.target === e.currentTarget && onCancel()}>
       <div className="confirm-card dcf-card" role="alertdialog" aria-modal="true" aria-labelledby="dcf-title">
-        {step === "erase" ? (
-          <>
-            <p id="dcf-title" className="dcf-title">
-              <IconAlertTriangle size={15} className="dcf-icon" />
-              {name} destroys all data on {targets.length === 1 ? "this drive" : `these ${targets.length} drives`}
-            </p>
-            <table className="dcf-targets">
-              <thead>
-                <tr><th>Drive</th><th>Serial</th><th>Device</th><th>Capacity</th></tr>
-              </thead>
-              <tbody>
-                {targets.map(d => (
-                  <Fragment key={d.guid}>
-                    <tr>
-                      <td>
-                        {d.label && <span className="dcf-label">{d.label}</span>}
-                        <span className="dcf-model">{d.model ?? "Unknown model"}</span>
-                      </td>
-                      <td>{d.serial ? <Serial value={d.serial} /> : "—"}</td>
-                      <td className="dcf-device">{drivePath(d)}</td>
-                      <td>{formatCapacity(d.capacity_bytes)}</td>
-                    </tr>
-                    {checks[d.guid] && (checks[d.guid].layout || checks[d.guid].findings.length > 0) && (
-                      <tr className="dcf-findings-row">
-                        <td colSpan={4}>
-                          {checks[d.guid].layout
-                            ? <PartitionTable layout={checks[d.guid].layout!} findings={checks[d.guid].findings} label={`On ${drivePath(d)}`} />
-                            : <FindingList findings={checks[d.guid].findings} label={`On ${drivePath(d)}`} />}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-            {storage.status === "checking" && <p className="dcf-note">Checking what's on {targets.length === 1 ? "the drive" : "the drives"}…</p>}
-            {storage.status === "failed" && (
-              <p className="dcf-note">Couldn't check the drives for arrays and filesystems; they're checked again when the task is queued.</p>
-            )}
-            {inUse.length > 0 && (
-              <p className="dcf-blocked" role="alert">
-                {inUse.map(drivePath).join(", ")} {inUse.length === 1 ? "is" : "are"} in use and can't be erased.
-                Unmount, stop or close what's listed first.
+        <p id="dcf-title" className="dcf-title">
+          <IconAlertTriangle size={15} className="dcf-icon" />
+          {name} destroys all data on {targets.length === 1 ? "this drive" : `these ${targets.length} drives`}
+        </p>
+        <ul className="dcf-targets">
+          {targets.map(d => {
+            const c = checks[d.guid]
+            return (
+              <li key={d.guid} className="dcf-target">
+                {/* The path after the chip, or under it when the line is too narrow. */}
+                <div className="drive-chip-list dcf-chip">
+                  <DriveChip drive={d} />
+                  <span className="dcf-device">{drivePath(d)}</span>
+                </div>
+                {c?.layout
+                  ? <PartitionTable layout={c.layout} findings={c.findings} label={`On ${drivePath(d)}`} />
+                  : c && c.findings.length > 0 && <FindingList findings={c.findings} label={`On ${drivePath(d)}`} />}
+              </li>
+            )
+          })}
+        </ul>
+        {storage.status === "checking" && <p className="dcf-note">Checking what's on {targets.length === 1 ? "the drive" : "the drives"}…</p>}
+        {storage.status === "failed" && (
+          <p className="dcf-note">Couldn't check the drives for arrays and filesystems; they're checked again when the task is queued.</p>
+        )}
+        {inUse.length > 0 && (
+          <p className="dcf-blocked" role="alert">
+            {inUse.map(drivePath).join(", ")} {inUse.length === 1 ? "is" : "are"} in use and can't be erased.
+            Unmount, stop or close what's listed first.
+          </p>
+        )}
+        {needsTyped && inUse.length === 0 && (
+          <div className="dcf-summary">
+            {members.length > 0 && (
+              <p className="dcf-explain">
+                Nothing on this host is using the {members.length === 1 ? "array" : "arrays"} named below, but erasing
+                a member can destroy the whole array, pool or volume, including the data on its other drives.
               </p>
             )}
-            {inUse.length === 0 && members.length > 0 && (
-              <p className="dcf-note">Next: confirm the {members.length === 1 ? "array" : "arrays"} this would break.</p>
-            )}
-            {needsTypedCount && (
-              <label className="dcf-typed">
-                Type <b>{targets.length}</b> to confirm the number of drives
-                <input
-                  autoFocus
-                  inputMode="numeric"
-                  value={typed}
-                  onChange={e => setTyped(e.target.value)}
-                  onKeyDown={e => { if (e.key === "Enter") next() }}
-                  aria-label="Number of drives"
-                />
-              </label>
-            )}
-            <div className="restart-confirm-actions">
-              <button className="text-link-btn" onClick={onCancel} autoFocus={!needsTypedCount}>Cancel</button>
-              <button className="tinted-btn tint-re" onClick={next} disabled={!canContinue}>
-                {members.length > 0 ? "Continue" : `Run ${name}`}
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p id="dcf-title" className="dcf-title">
-              <IconAlertTriangle size={15} className="dcf-icon" />
-              {members.length === 1 ? "This partition belongs" : "These partitions belong"} to an array, pool or encrypted volume
+            <p>
+              Erases <EraseCount partitions={partitions} drives={targets.length} />
+              {members.length > 0 && <>, including members of <ArrayNames findings={members} /></>}.
             </p>
-            <p className="dcf-explain">
-              Nothing on this host is using {members.length === 1 ? "it" : "them"} now, but erasing a member can
-              destroy the whole array, pool or volume, including the data on its other drives.
-              Tick each one to erase it anyway.
-            </p>
-            <ul className="dcf-acks">
-              {members.map(({ drive, finding }) => {
-                const id = tickId(drive.guid, finding.key)
-                return (
-                  <li key={id}>
-                    <label className="dcf-ack">
-                      <input
-                        type="checkbox"
-                        checked={ticked.has(id)}
-                        onChange={e => setTicked(prev => {
-                          const nextSet = new Set(prev)
-                          if (e.target.checked) nextSet.add(id)
-                          else nextSet.delete(id)
-                          return nextSet
-                        })}
-                      />
-                      <span>
-                        Erase <span className="dcf-device">{finding.device}</span>
-                        {targets.length > 1 && <span className="dcf-ack-drive"> ({drive.model ?? drive.guid})</span>}
-                        {", "}<FindingText finding={finding} showDevice={false} />
-                      </span>
-                    </label>
-                  </li>
-                )
-              })}
-            </ul>
-            <div className="restart-confirm-actions">
-              <button className="text-link-btn" onClick={onCancel}>Cancel</button>
-              <button className="text-link-btn" onClick={() => setStep("erase")}>Back</button>
-              <button className="tinted-btn tint-re" onClick={confirm} disabled={!allTicked}>
-                Run {name}
-              </button>
-            </div>
-          </>
+          </div>
         )}
+        <div className="restart-confirm-actions dcf-actions">
+          {needsTyped && inUse.length === 0 && (
+            <div className="dcf-typed">
+              <div className="dcf-typed-line">
+                <span className="dcf-typed-text">Confirm {askDrives && askParts ? "counts" : "count"} to continue</span>
+                {askDrives && (
+                  <CountInput label="Drives" expected={targets.length} value={typedDrives} ok={drivesOk}
+                    onChange={setTypedDrives} onEnter={run} autoFocus />
+                )}
+                {askParts && (
+                  <CountInput label="Partitions" expected={partitions} value={typedParts} ok={partsOk}
+                    onChange={setTypedParts} onEnter={run} autoFocus={!askDrives} />
+                )}
+              </div>
+            </div>
+          )}
+          <div className="dcf-buttons">
+            <button className="text-link-btn" onClick={onCancel} autoFocus={!needsTyped}>Cancel</button>
+            <button className="tinted-btn tint-re" onClick={run} disabled={!canRun}>Run {name}</button>
+          </div>
+        </div>
       </div>
     </div>,
     document.body,
   )
+}
+
+const plural = (n: number, word: string) => `${word}${n === 1 ? "" : "s"}`
+
+/** "**10** partitions across **2** drives": the counts to type, in bold. */
+function EraseCount({ partitions, drives }: { partitions: number; drives: number }) {
+  const driveText = <><b>{drives}</b> {plural(drives, "drive")}</>
+  if (partitions === 0) return driveText
+  return <><b>{partitions}</b> {plural(partitions, "partition")} {drives === 1 ? "on" : "across"} {driveText}</>
+}
+
+/** One count to type, after the "Confirm counts to continue" text, with the
+ *  number to enter as its placeholder. */
+function CountInput({ label, expected, value, ok, onChange, onEnter, autoFocus }: {
+  label: string; expected: number; value: string; ok: boolean
+  onChange: (v: string) => void; onEnter: () => void; autoFocus?: boolean
+}) {
+  return (
+    <label className="dcf-count">
+      {label}
+      <input
+        className={ok ? "ok" : undefined}
+        autoFocus={autoFocus}
+        inputMode="numeric"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter") onEnter() }}
+        placeholder={String(expected)}
+        autoComplete="off"
+        aria-label={label}
+      />
+    </label>
+  )
+}
+
+/** "md RAID array **hdd-diag:dclab** and LUKS encrypted volume **dclab_luks**",
+ *  each array once even when several targets hold a member of it. */
+function ArrayNames({ findings }: { findings: StorageFinding[] }) {
+  const seen = new Map<string, StorageFinding>()
+  for (const f of findings) {
+    const id = `${f.kind}\u0000${f.name ?? f.device}`
+    if (!seen.has(id)) seen.set(id, f)
+  }
+  const names = [...seen.values()]
+  return (
+    <>
+      {names.map((f, i) => (
+        <Fragment key={f.key}>
+          {i > 0 && (i === names.length - 1 ? " and " : ", ")}
+          {f.kind} {f.name ? <b>{f.name}</b> : <>on {f.device}</>}
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
+/** What a drive holds that erasing destroys, counted as partitions: real
+ *  partitions (not free space, not the MBR extended container), or 1 for a
+ *  filesystem or array written on the disk itself. Without a layout, the
+ *  devices its findings sit on. */
+function partitionCount(check: StorageCheck | undefined): number {
+  if (!check) return 0
+  if (check.layout) return check.layout.entries.filter(e => e.kind !== "free" && !e.extended).length
+  return new Set(check.findings.map(f => f.device)).size
 }
 
 type StorageState =

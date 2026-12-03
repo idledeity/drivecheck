@@ -3,6 +3,10 @@
   max-height: calc(100vh - 32px);
   overflow-y: auto;
 }
+/* Phones: closer to the screen edges and less side padding, for the tables. */
+@media (max-width: 600px) {
+  .confirm-card.dcf-card { width: calc(100vw - 16px); padding-left: 12px; padding-right: 12px; }
+}
 
 .confirm-card .dcf-title {
   display: flex;
@@ -13,72 +17,70 @@
 }
 .dcf-icon { color: var(--re); flex-shrink: 0; }
 
+/* One entry per target: its chip and device path, then what's on it. */
 .dcf-targets {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11.5px;
+  list-style: none;
   margin: 4px 0 10px;
-}
-.dcf-targets > thead > tr > th {
-  text-align: left;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--t4);
-  padding: 0 8px 4px 0;
-}
-.dcf-targets > tbody > tr > td {
-  color: var(--t2);
-  padding: 4px 8px 4px 0;
-  border-top: 1px solid var(--bd2);
-  vertical-align: top;
-}
-.dcf-label { display: block; color: var(--t1); font-weight: 600; }
-.dcf-model { display: block; }
-.dcf-device { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; }
-
-.dcf-typed {
+  padding: 0;
   display: flex;
+  flex-direction: column;
+}
+.dcf-target {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--bd2);
+}
+.dcf-target:first-child { border-top: none; padding-top: 0; }
+.dcf-chip { align-items: center; column-gap: 10px; }
+.dcf-device { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 11px; color: var(--t2); }
+
+.dcf-summary { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.confirm-card .dcf-summary p { margin: 0; font-size: 12px; color: var(--t2); }
+.dcf-summary b { color: var(--t1); font-weight: 600; }
+
+/* The counts to type, at the left of Cancel / Run; onto their own line when narrow. */
+.restart-confirm-actions.dcf-actions { flex-wrap: wrap; align-items: flex-start; row-gap: 10px; }
+/* Cancel and Run stay together on one line; the counts wrap above them. */
+.dcf-buttons { display: flex; align-items: center; gap: 8px; height: 28px; }
+.dcf-typed { margin-right: 10px; }
+.dcf-typed-line {
+  min-height: 28px;   /* the buttons' height, so the boxes centre on them */
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 6px;
   font-size: 11.5px;
   color: var(--t3);
 }
-.dcf-typed input {
-  width: 56px;
+.dcf-count { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--t1); }
+.dcf-count input {
+  width: 44px;
   font-size: 12.5px;
   color: var(--t1);
   background: var(--bi);
   border: 1px solid var(--bd2);
   border-radius: 4px;
-  padding: 4px 8px;
+  padding: 3px 6px;
   outline: none;
 }
-.dcf-typed input:focus { border-color: var(--re); }
+.dcf-count input { border-color: rgba(255, 112, 112, 0.7); }  /* still to fill: the destructive salmon */
+.dcf-count input:focus { border-color: var(--re); }
+.dcf-count input.ok { border-color: var(--cy); }
+.dcf-count input::placeholder { color: var(--t5); }
+.dcf-count + .dcf-count { margin-left: 4px; }
+.dcf-typed-text { margin-right: 6px; font-size: 12px; font-weight: 600; color: var(--cy); }
 
-/* What's on each drive, under its row. */
-.dcf-targets > tbody > tr.dcf-findings-row > td { border-top: none; padding-top: 0; }
 .confirm-card p.dcf-note { font-size: 11.5px; color: var(--t4); }
 .confirm-card p.dcf-blocked { font-size: 11.5px; color: var(--re); }
-.confirm-card p.dcf-explain { font-size: 11.5px; color: var(--t3); }
+.confirm-card .dcf-summary p.dcf-explain { font-size: 11.5px; color: var(--t4); }
 
-/* Step 2: a tick per array member. */
-.dcf-acks {
-  list-style: none;
-  margin: 0 0 6px;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* Narrow partition tables (StorageFindings.css): each partition's shaded box
+   reaches into the card's padding, so the boxes aren't inset twice and their
+   text lines up with the table's heading. */
+@container sf-layout (max-width: 600px) {
+  .dcf-target .sf-parts { margin: 0 -6px; width: calc(100% + 12px); }
+  .dcf-target .sf-parts tr { padding-left: 6px; padding-right: 6px; }
 }
-.dcf-ack {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 11.5px;
-  color: var(--t2);
-  cursor: pointer;
-}
-.dcf-ack input { accent-color: var(--re); flex-shrink: 0; }
-.dcf-ack-drive { color: var(--t4); }

@@ -86,7 +86,7 @@ describe('InfoTab storage', () => {
     render(<InfoTab drives={[drive]} selectedGuids={['a']} />)
     const section = await screen.findByRole('region', { name: 'Storage' })
     expect(section).toHaveTextContent('MBR partition table · 14 TB')
-    expect(section).toHaveTextContent('sde114.0 TBNTFS / exFATHas dataFilesystem — ntfs, not mounted')
+    expect(section).toHaveTextContent('sde1Data—NTFS / exFAT14.0 TBFilesystem — ntfs, not mounted')
   })
 
   it('says so when the drive is empty, or not read yet', async () => {

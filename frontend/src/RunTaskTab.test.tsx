@@ -211,9 +211,11 @@ describe('RunTaskTab', () => {
       expect(onRun).not.toHaveBeenCalled()
       const dialog = screen.getByRole('alertdialog')
       expect(dialog).toHaveTextContent('Secure Erase (shred) destroys all data on this drive')
-      for (const text of ['Bay 3', 'Exos X16', 'ZL2ABC01', '/dev/sdb', '16 TB']) {
+      for (const text of ['Bay 3', 'ZL2ABC01', '/dev/sdb', '16 TB']) {
         expect(dialog).toHaveTextContent(text)
       }
+      // The standard chip: a label stands in for the model, which stays in its title.
+      expect(within(dialog).getByTitle(/^Bay 3 \(Exos X16\)/)).toBeInTheDocument()
     })
 
     it('dispatches once confirmed, naming the operation on the button', async () => {
@@ -234,19 +236,22 @@ describe('RunTaskTab', () => {
       expect(onRun).not.toHaveBeenCalled()
     })
 
-    it('lists every target and requires the drive count to be typed for several drives', async () => {
+    it('lists every target and requires the drive count to be typed for several drives (no storage check)', async () => {
       const onRun = await renderErase(['d1', 'd2'])
       const dialog = screen.getByRole('alertdialog')
       expect(dialog).toHaveTextContent('these 2 drives')
       expect(dialog).toHaveTextContent('/dev/sdb')
       expect(dialog).toHaveTextContent('/dev/sdc')
+      expect(dialog).toHaveTextContent('Erases 2 drives.')
+      expect(dialog).toHaveTextContent('Confirm count to continueDrives')
+      expect(within(dialog).queryByLabelText('Partitions')).not.toBeInTheDocument()
 
       const confirm = screen.getByRole('button', { name: 'Run Secure Erase (shred)' })
       expect(confirm).toBeDisabled()
-      await userEvent.type(screen.getByLabelText('Number of drives'), '3')
+      await userEvent.type(screen.getByLabelText('Drives'), '3')
       expect(confirm).toBeDisabled()
-      await userEvent.clear(screen.getByLabelText('Number of drives'))
-      await userEvent.type(screen.getByLabelText('Number of drives'), '2')
+      await userEvent.clear(screen.getByLabelText('Drives'))
+      await userEvent.type(screen.getByLabelText('Drives'), '2')
       expect(confirm).toBeEnabled()
       await userEvent.click(confirm)
       expect(onRun).toHaveBeenCalledWith(['d1', 'd2'], 'secure_erase', { passes: 1 })
@@ -314,39 +319,60 @@ describe('RunTaskTab', () => {
         ] } } })
         const layout = screen.getByLabelText('On /dev/sdb')
         expect(layout).toHaveTextContent('GPT partition table · 6 TB')
+        // Each name twice: its column, and the inline copy narrow tables show instead (CSS, not applied here).
         const rows = within(layout).getAllByRole('row').slice(1).map(r => r.textContent)
         expect(rows).toEqual([
-          'sdb11.0 GBLinux RAIDArray membermd RAID array hdd-diag:dclab — array not assembled on this host',
-          'sdb51.0 GBLinux filesystemHas dataFilesystem dclab_xfs — xfs, not mounted',
-          'sdb71.0 GBEFI systemNo recognised filesystem',
-          '—5.0 TBUnallocated',
+          'sdb1Arrayhdd-diag:dclabLinux RAID1.0 GBmd RAID array — array not assembled on this host',
+          'sdb5Datadclab_xfsLinux filesystem1.0 GBFilesystem — xfs, not mounted',
+          'sdb7—EFI system1.0 GBNo recognised filesystem',
+          '—Unallocated5.0 TB',
         ])
       })
 
-      it('asks for a tick per array member, then sends them as storage_ack', async () => {
+      it('names the arrays and asks for the partition count before erasing members', async () => {
         const onRun = await renderWith({ d1: check(MD, LUKS, XFS) })
         const dialog = screen.getByRole('alertdialog')
         expect(dialog).toHaveTextContent('Array membermd RAID array hdd-diag:dclab on sdb1')
-        expect(dialog).toHaveTextContent('Next: confirm the arrays this would break.')
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Continue' }))
-        expect(onRun).not.toHaveBeenCalled()
+        expect(dialog).toHaveTextContent(
+          'Erases 3 partitions on 1 drive, including members of md RAID array hdd-diag:dclab and LUKS encrypted volume dclab_luks.')
+        expect(dialog).toHaveTextContent('Confirm count to continuePartitions')
+        expect(within(dialog).queryByLabelText('Drives')).not.toBeInTheDocument()
 
-        expect(dialog).toHaveTextContent('These partitions belong to an array, pool or encrypted volume')
         const run = within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' })
-        const ticks = within(dialog).getAllByRole('checkbox')
-        expect(ticks).toHaveLength(2)  // the members, not the plain filesystem
-        await userEvent.click(ticks[0])
         expect(run).toBeDisabled()
-        await userEvent.click(ticks[1])
-        await userEvent.click(run)
+        await userEvent.type(within(dialog).getByLabelText('Partitions'), '1')
+        expect(run).toBeDisabled()
+        await userEvent.type(within(dialog).getByLabelText('Partitions'), '{backspace}3{enter}')
         expect(onRun).toHaveBeenCalledWith(['d1'], 'secure_erase', { passes: 1 }, { d1: [MD.key, LUKS.key] })
       })
 
-      it('goes back from the array step without losing the drive list', async () => {
-        await renderWith({ d1: check(MD) })
-        await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
-        await userEvent.click(screen.getByRole('button', { name: 'Back' }))
-        expect(screen.getByRole('alertdialog')).toHaveTextContent('destroys all data on this drive')
+      it('counts partitions from the layout, leaving out free space and the extended container', async () => {
+        const GB = 1e9
+        const part = (device: string, n: number, extra: object = {}) => ({
+          kind: 'partition' as const, device, number: n, start_bytes: n * GB, size_bytes: GB, type: 'Linux RAID', type_code: null, name: null,
+          fs_type: 'linux_raid_member', label: null, mountpoints: [], holders: [], swap: false, tier: 'member' as const, extended: false, ...extra,
+        })
+        await renderWith({ d1: { ...check(MD), layout: { size_bytes: 6e12, table: 'dos', entries: [
+          part('sdb1', 1), part('sdb2', 2, { extended: true, tier: null, fs_type: null }), part('sdb5', 5, { tier: null, fs_type: null }),
+          { kind: 'free', start_bytes: 8 * GB, size_bytes: 5e12 },
+        ] } } })
+        const dialog = screen.getByRole('alertdialog')
+        expect(dialog).toHaveTextContent('Erases 2 partitions on 1 drive, including members of md RAID array hdd-diag:dclab.')
+        expect(dialog).toHaveTextContent('Confirm count to continuePartitions')
+        expect(screen.getByLabelText('Partitions')).toHaveAttribute('placeholder', '2')
+      })
+
+      it('asks for both counts across several drives', async () => {
+        const onRun = await renderWith({ d1: check(XFS), d2: check() }, ['d1', 'd2'])
+        const dialog = screen.getByRole('alertdialog')
+        expect(dialog).toHaveTextContent('Erases 1 partition across 2 drives.')
+        expect(dialog).toHaveTextContent('Confirm counts to continueDrivesPartitions')
+        const run = within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' })
+        await userEvent.type(within(dialog).getByLabelText('Drives'), '2')
+        expect(run).toBeDisabled()
+        await userEvent.type(within(dialog).getByLabelText('Partitions'), '1')
+        await userEvent.click(run)
+        expect(onRun).toHaveBeenCalledWith(['d1', 'd2'], 'secure_erase', { passes: 1 })
       })
 
       it('warns on the form and marks the chip before Run, from the latest storage read', async () => {
@@ -367,7 +393,8 @@ describe('RunTaskTab', () => {
         const onRun = await renderWith({ d1: check(MOUNTED, MD) })
         const dialog = screen.getByRole('alertdialog')
         expect(within(dialog).getByRole('alert')).toHaveTextContent('/dev/sdb is in use and can\'t be erased')
-        expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled()
+        expect(within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' })).toBeDisabled()
+        expect(within(dialog).queryByLabelText('Partitions')).not.toBeInTheDocument()
         expect(onRun).not.toHaveBeenCalled()
       })
     })
