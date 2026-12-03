@@ -54,8 +54,9 @@ export default function InfoTab({ drives, selectedGuids, onSetBay }: {
       {view === "table" ? <DriveInfoTable shown={shown} onSetBay={onSetBay} /> : shown.map(s => (
         <section key={s.guid} className="info-drive">
           <DriveChipHeader drive={s.drive} className="info-drive-header" />
-          <DriveInfoGroups info={s.info} renderValue={bayRenderer(s.drive, onSetBay)} />
+          {/* What's on it first: the hardware facts below rarely change. */}
           {s.drive && <StorageInfo drive={s.drive} />}
+          <DriveInfoGroups info={s.info} renderValue={bayRenderer(s.drive, onSetBay)} />
         </section>
       ))}
     </div>

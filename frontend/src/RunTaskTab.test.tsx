@@ -319,7 +319,6 @@ describe('RunTaskTab', () => {
         ] } } })
         const layout = screen.getByLabelText('On /dev/sdb')
         expect(layout).toHaveTextContent('GPT partition table · 6 TB')
-        // Each name twice: its column, and the inline copy narrow tables show instead (CSS, not applied here).
         const rows = within(layout).getAllByRole('row').slice(1).map(r => r.textContent)
         expect(rows).toEqual([
           'sdb1Arrayhdd-diag:dclabLinux RAID1.0 GBmd RAID array — array not assembled on this host',

@@ -93,7 +93,7 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
                   <span className="dcf-device">{drivePath(d)}</span>
                 </div>
                 {c?.layout
-                  ? <PartitionTable layout={c.layout} findings={c.findings} label={`On ${drivePath(d)}`} />
+                  ? <PartitionTable layout={c.layout} findings={c.findings} label={`On ${drivePath(d)}`} warn />
                   : c && c.findings.length > 0 && <FindingList findings={c.findings} label={`On ${drivePath(d)}`} />}
               </li>
             )

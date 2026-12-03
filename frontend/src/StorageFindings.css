@@ -30,13 +30,169 @@
   background: rgba(255, 112, 112, 0.14);
   border-color: rgba(255, 112, 112, 0.5);
 }
+/* Amber, not red: a dormant member matters (erasing it can break the array
+   on its other drives) but can be erased once confirmed; red is in use, refused. */
 .sf-member .sf-tier {
-  color: rgba(255, 112, 112, 0.8);
-  background: rgba(255, 112, 112, 0.08);
-  border-color: rgba(255, 112, 112, 0.3);
+  color: var(--wa);
+  background: rgba(255, 178, 46, 0.1);
+  border-color: rgba(255, 178, 46, 0.4);
 }
 .sf-text b { color: var(--t1); font-weight: 600; }
 .sf-dim { color: var(--t4); }
+
+/* A drive's layout as a bar (PartitionBar): each segment grows with its size
+   from nothing, but never below the width of its short filesystem name, so
+   the tiny ones stay visible and say what they are. */
+.sf-bar {
+  --slant: 13px;   /* about 25° off vertical at this height */
+  height: 27px;
+  min-width: 0;
+}
+/* Slanted ends, both leaning the same way: clip-path cuts borders off, so the
+   frame is a layer in the border colour cut to shape, and the track another
+   inside it, 1px in, cut the same. */
+.sf-bar-frame, .sf-bar-track {
+  clip-path: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
+}
+.sf-bar-frame {
+  height: 100%;
+  padding: 1px;
+  background: linear-gradient(rgba(0, 0, 0, 0.5), var(--bd2));
+}
+.sf-bar-track {
+  height: 100%;
+  display: flex;
+  gap: 2px;
+  /* Clear of the right slant, so the last block keeps its corners; the cap fills the left. */
+  padding: 2px calc(var(--slant) / 2 + 2px) 2px 0;
+  overflow: hidden;
+  /* A recessed track the partitions sit in. */
+  background: linear-gradient(#17181e, #22242c);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.sf-bar-track:has(> .sf-seg-free:last-child) { padding-right: 0; }   /* free space runs into the slant */
+/* The plate at the left end: partition table and capacity, like a drive's
+   label, its right edge slanted to match the ends. */
+.sf-bar-cap {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: -2px 2px -2px 0;
+  padding: 0 calc(var(--slant) + 6px) 0 calc(var(--slant) + 4px);
+  /* Opaque: the first segment runs underneath it, up to the slant. */
+  position: relative;
+  z-index: 1;
+  /* Gunmetal: darker than any partition block, so it reads as the drive's
+     label plate, with a faint sheen across the upper half. */
+  background: linear-gradient(#3b3d44 0%, #313339 45%, #2a2c32 70%, #27292f 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    inset 0 -6px 8px -4px rgba(0, 0, 0, 0.35);
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
+  font-size: 11px;
+  color: #b9bdc7;
+  /* Pressed in, like the segments' labels but light on the dark plate: the
+     surface's shadow along the top of the letters, its light along the foot. */
+  text-shadow: 0 -1px 1px rgba(0, 0, 0, 1), 0 -1px 0 rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.18);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+/* The partition table type is a footnote; the capacity leads. */
+.sf-bar-cap b { color: #7f848f; font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; }
+.sf-bar-cap span { color: #c3c7cf; font-weight: 600; }
+/* The first segment starts under the cap, so its colour fills the slanted
+   edge instead of leaving a wedge of track; its label centres in what shows. */
+.sf-bar-cap + .sf-seg {
+  margin-left: calc(-1 * var(--slant) - 2px);
+  padding-left: calc(var(--slant) + 2px);
+  min-width: calc(34px + var(--slant) + 2px);
+}
+/* The worst tier on the drive tints the frame and glows round it. drop-shadow
+   on the unclipped outer element follows the clipped frame's shape. */
+.sf-bar-member .sf-bar-frame { background: linear-gradient(rgba(255, 178, 46, 0.35), rgba(255, 178, 46, 0.6)); }
+.sf-bar-member { filter: drop-shadow(0 0 3px rgba(255, 178, 46, 0.28)); }
+.sf-bar-in_use .sf-bar-frame { background: var(--re); }
+.sf-bar-in_use { filter: drop-shadow(0 0 5px rgba(255, 112, 112, 0.55)); }
+.sf-seg {
+  flex: 0 1 0;
+  min-width: 34px;
+  border-radius: 2px;
+  background-color: var(--t5);
+  /* Lit from above: a highlight at the top, a little shade at the foot. */
+  background-image: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04) 50%, rgba(0, 0, 0, 0.14));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: filter 0.12s ease;
+  /* A picture, not text to select: the arrow cursor, and no selection. */
+  cursor: default;
+  user-select: none;
+}
+.sf-seg-label {
+  padding: 0 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+  /* Dark, with a faint light edge under it: pressed into the block. */
+  color: rgba(16, 18, 24, 0.85);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+/* Colour by what's on it, muted so it reads as a kind, not a status: red and
+   amber stay for risk (below), green/cyan/purple keep their meanings. */
+.sf-layout, .sf-bar {
+  /* From the chart series palette (index.css), so the app has one set of colours. */
+  --fam-linux: var(--s1);      /* blue: ext4, xfs, btrfs */
+  --fam-volume: var(--s9);     /* raspberry: md, lvm, luks, zfs */
+  --fam-foreign: var(--s12);   /* moss: ntfs, fat, exfat, hfs+, apfs */
+  --fam-swap: var(--s11);      /* orchid */
+  --fam-other: var(--s7);     /* teal: a filesystem not in a family */
+  --fam-unknown: var(--t5);
+}
+.sf-fam-linux   { background-color: var(--fam-linux); }
+.sf-fam-volume  { background-color: var(--fam-volume); }
+.sf-fam-foreign { background-color: var(--fam-foreign); }
+.sf-fam-swap    { background-color: var(--fam-swap); }
+.sf-fam-other   { background-color: var(--fam-other); }
+.sf-fam-unknown { background-color: var(--fam-unknown); }
+/* Nothing recognised on it: "unknown", lighter, and the one segment allowed
+   past the minimum width so the word fits. */
+.sf-bar .sf-seg.sf-fam-unknown { min-width: max-content; }   /* beats per-place minimums (RunTaskForm.css) */
+.sf-fam-unknown .sf-seg-label { font-style: italic; font-weight: 600; }
+/* Risk, only where it's about to be erased (PartitionBar warn): an edge along
+   the foot in the tier's colour, and stripes when it's in use (refused). */
+.sf-bar-warn .sf-risk-member {
+  box-shadow: inset 0 -3px 0 var(--wa), inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.sf-bar-warn .sf-risk-in_use {
+  box-shadow: inset 0 -3px 0 var(--re), inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.45);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04) 50%, rgba(0, 0, 0, 0.14)),
+    repeating-linear-gradient(135deg, rgba(255, 112, 112, 0.45) 0 4px, transparent 4px 9px);
+}
+/* Free space: the empty track, hatched. */
+.sf-seg-free {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.055) 0 3px, transparent 3px 8px);
+  box-shadow: none;
+}
+.sf-seg-free .sf-seg-label { color: var(--t4); font-weight: 600; text-shadow: none; }
+/* Under the pointer, here or in the table (PartitionTable): the block itself
+   lights up, nothing drawn outside it to compete with the frame's glow. The
+   risk edge (box-shadow) stays: the brightening is a filter. */
+.sf-seg.sf-hot { filter: brightness(1.4) saturate(1.15); }
+.sf-seg-free.sf-hot { background-color: rgba(255, 255, 255, 0.08); filter: none; }
+/* The row of the segment under the pointer: specific enough to beat the
+   narrow layout's alternate shading. */
+.sf-layout .sf-parts tbody tr.sf-hot { background: rgba(255, 255, 255, 0.09); }
+.sf-layout .sf-parts tbody tr.sf-hot td { color: var(--t1); }
 
 /* A drive's partitions (PartitionTable). */
 .sf-layout { display: flex; flex-direction: column; gap: 5px; container: sf-layout / inline-size; }
@@ -44,7 +200,7 @@
 .sf-parts { width: 100%; border-collapse: collapse; font-size: 11px; line-height: 1.4; table-layout: fixed; }
 /* The same column widths on every drive, so a stack of tables (the destructive
    confirm, Drive Info drive to drive) lines up. Contents takes the rest. */
-.sf-col-device { width: 7em; }   /* nvme0n1p12 in the monospace */
+.sf-col-device { width: 8em; }   /* swatch + nvme0n1p12 in the monospace */
 .sf-col-size   { width: 5.5em; } /* 931.5 GB */
 .sf-col-type   { width: 9em; }   /* Linux filesystem */
 .sf-col-tag    { width: 5em; }   /* IN USE */
@@ -91,6 +247,16 @@
 }
 .sf-device { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-free td { font-style: italic; }
+/* The partition's colour in the bar (PartitionBar), before its name. */
+.sf-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: -0.5px;
+}
+.sf-swatch-free { box-shadow: inset 0 0 0 1px var(--bd2); background-image: repeating-linear-gradient(135deg, var(--t5) 0 1px, transparent 1px 3px); }
 
 /* Narrow layout (see above); last, so it overrides the rules for the wide table. */
 @container sf-layout (max-width: 600px) {
@@ -113,6 +279,8 @@
     border-radius: 4px;
   }
   .sf-parts tbody tr:nth-child(odd) { background: rgba(255, 255, 255, 0.04); }
+  /* Rows have side padding here, so the highlight can have an edge too. */
+  .sf-layout .sf-parts tbody tr.sf-hot { box-shadow: inset 2px 0 0 rgba(255, 255, 255, 0.8); }
   .sf-parts td, .sf-parts th { border-top: none; padding: 1px 6px 1px 0; }
   .sf-parts th { padding-bottom: 2px; }
   .sf-parts .sf-size-col { padding-right: 0; }
