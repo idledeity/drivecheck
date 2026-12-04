@@ -3,11 +3,13 @@ and /proc. The udev records, mountinfo and swaps files are real captures from
 the dev box (fixtures/storage); the sysfs tree around them is built per test,
 since sysfs attributes are single values with no format to get wrong."""
 
+import errno
 import os
 from pathlib import Path
 
 import pytest
 
+from drives import storage_stack
 from drives.storage_stack import read_storage_facts
 
 FIXTURES = Path(__file__).parent / "fixtures" / "storage"
@@ -174,3 +176,60 @@ def test_reads_this_host_without_error():
     first = sorted(os.listdir("/sys/block"))[0]
     facts = read_storage_facts(first)
     assert facts.nodes[0].name == first
+
+
+def test_disk_udev_record_and_table_type(host):
+    host.disk("sdc", "8:32", "erased_stale/udev/b8:32")
+    host.partition("sdc", "sdc1", "8:33")
+    erased = host.read("sdc")
+    assert erased.disk_udev_known and erased.part_table_type is None
+    host.disk("sdd", "8:48")  # no udev record
+    assert not host.read("sdd").disk_udev_known
+
+
+class FakeIoctl:
+    def __init__(self, open_error=None, ioctl_error=None):
+        self.open_error, self.ioctl_error = open_error, ioctl_error
+        self.calls, self.closed = [], []
+
+    def open(self, path, flags):
+        if self.open_error:
+            raise self.open_error
+        self.calls.append(("open", path, flags))
+        return 7
+
+    def ioctl(self, fd, request):
+        self.calls.append(("ioctl", fd, request))
+        if self.ioctl_error:
+            raise self.ioctl_error
+
+    def close(self, fd):
+        self.closed.append(fd)
+
+
+def _patch_ioctl(monkeypatch, fake):
+    monkeypatch.setattr(storage_stack.os, "open", fake.open)
+    monkeypatch.setattr(storage_stack.os, "close", fake.close)
+    monkeypatch.setattr(storage_stack.fcntl, "ioctl", fake.ioctl)
+
+
+def test_reread_partitions_opens_exclusively_and_asks_the_kernel(monkeypatch):
+    fake = FakeIoctl()
+    _patch_ioctl(monkeypatch, fake)
+    assert storage_stack.reread_partitions("/dev/sdc") is True
+    assert fake.calls == [("open", "/dev/sdc", os.O_RDONLY | os.O_EXCL), ("ioctl", 7, 0x125F)]
+    assert fake.closed == [7]
+
+
+def test_reread_partitions_skips_a_held_disk(monkeypatch):
+    fake = FakeIoctl(open_error=OSError(errno.EBUSY, "Device or resource busy"))
+    _patch_ioctl(monkeypatch, fake)
+    assert storage_stack.reread_partitions("/dev/sdc") is False
+    assert fake.calls == []
+
+
+def test_reread_partitions_closes_after_a_failed_ioctl(monkeypatch):
+    fake = FakeIoctl(ioctl_error=OSError(errno.EBUSY, "Device or resource busy"))
+    _patch_ioctl(monkeypatch, fake)
+    assert storage_stack.reread_partitions("/dev/sdc") is False
+    assert fake.closed == [7]

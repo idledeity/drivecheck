@@ -48,3 +48,27 @@ describe('PartitionBar', () => {
     expect(container.querySelectorAll('.sf-seg')[1]).toHaveClass('sf-hot')
   })
 })
+
+describe('stale partitions', () => {
+  // The kernel still lists them; the disk's table is gone (an erase overwrote it).
+  const STALE: StorageLayout = { size_bytes: 6e12, table: null, entries: [
+    part('sdc1', 1, { stale: true, tier: null, fs_type: null, type: null }),
+    part('sdc2', 2, { stale: true, tier: null, fs_type: null, type: null }),
+  ] }
+
+  it('draws them as ghosts and leaves them out of the partition count', () => {
+    const { container } = render(<PartitionBar layout={STALE} />)
+    expect(screen.getByRole('img', { name: 'No partitions, 2 stale partitions the disk no longer has' })).toBeInTheDocument()
+    const segs = [...container.querySelectorAll('.sf-seg')]
+    expect(segs.map(s => s.className)).toEqual(['sf-seg sf-seg-stale', 'sf-seg sf-seg-stale'])
+    expect(segs.map(s => s.textContent)).toEqual(['stale', 'stale'])
+  })
+
+  it('says in the table why they are there and when they go', () => {
+    render(<PartitionTable layout={STALE} findings={[]} />)
+    const row = screen.getByRole('row', { name: /^sdc1/ })
+    expect(row).toHaveClass('sf-stale')
+    expect(row).toHaveTextContent('Stale')
+    expect(row).toHaveTextContent('the disk has no partition table now. Clears when the table is re-read or at a reboot.')
+  })
+})

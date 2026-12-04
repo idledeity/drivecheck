@@ -100,6 +100,7 @@ class JobRegistry:
         capture_smart: Callable[[str, float], dict | None] | None = None,
         is_locked: Callable[[str], bool | None] | None = None,
         storage_refusal: Callable[[DriveContext, list[str] | None], str | None] | None = None,
+        after_destructive: Callable[[DriveContext], None] | None = None,
     ):
         self._max_parallel = max_parallel or None  # treat 0 the same as None/missing
         self._get_context = get_context
@@ -112,6 +113,10 @@ class JobRegistry:
         # right before each destructive run: the drive may have been mounted,
         # assembled or unlocked while the job was queued.
         self._storage_refusal = storage_refusal
+        # Run once a destructive job has stopped, however it ended: the kernel
+        # re-reads the drive's partition table (drives.storage_stack), so the
+        # partitions the job overwrote stop being listed.
+        self._after_destructive = after_destructive
         # Returns a SMART snapshot summary for a drive, reusing a saved one up to
         # max_age seconds old (DriveCollector.capture_smart). Called just before
         # and just after each run; None disables snapshots.
@@ -134,6 +139,7 @@ class JobRegistry:
         capture_smart: Callable[[str, float], dict | None] | None = None,
         is_locked: Callable[[str], bool | None] | None = None,
         storage_refusal: Callable[[DriveContext, list[str] | None], str | None] | None = None,
+        after_destructive: Callable[[DriveContext], None] | None = None,
     ) -> "JobRegistry":
         """Construct a JobRegistry from the registered jobs.max_parallel cfg value.
 
@@ -146,6 +152,7 @@ class JobRegistry:
             capture_smart=capture_smart,
             is_locked=is_locked,
             storage_refusal=storage_refusal,
+            after_destructive=after_destructive,
         )
 
     # ---------------------------------------------------------------------------
@@ -736,6 +743,14 @@ class JobRegistry:
             job.status = JobStatus.FAILED
             job.error = str(e)
             logger.warning("job %s failed: %s — %s", job.id[:8], job.operation, e)
+        # Not while shutting down: the job's process may still be running, to
+        # be reattached on the next start.
+        if (started and instance.destructive and context is not None
+                and self._after_destructive is not None and not self._shutting_down):
+            try:
+                self._after_destructive(context)
+            except Exception:
+                logger.exception("job %s: after-destructive step failed", job.id[:8])
         job.finished_at = clock.now()
         if (summary := instance.get_summary_log()) is not None:
             job.summary_log = job_logs.limit_summary(summary, job.id)

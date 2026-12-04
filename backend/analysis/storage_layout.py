@@ -6,7 +6,7 @@ with each partition's worst finding from analysis.storage_membership.
 """
 
 from analysis.partition_types import is_mbr_extended, partition_type_name
-from analysis.storage_membership import StorageFinding, worst_tier
+from analysis.storage_membership import StorageFinding, stale_partitions, worst_tier
 from drives.drive_models import StorageFacts, StorageNode
 
 # Gaps smaller than this are alignment and table space, not free space worth
@@ -19,7 +19,8 @@ def storage_layout(facts: StorageFacts, findings: list[StorageFinding]) -> dict:
     space between or after partitions) or "whole_disk" (a filesystem or array
     signature on the disk itself, no partition table), in disk order. An MBR
     extended partition is listed (extended: true) but takes no space of its
-    own: its logical partitions are listed in its place."""
+    own: its logical partitions are listed in its place. Partitions the kernel
+    still lists after the disk's table is gone are marked stale: true."""
     disk, parts = facts.nodes[0], facts.nodes[1:]
     entries: list[dict] = []
     if not parts:
@@ -29,13 +30,17 @@ def storage_layout(facts: StorageFacts, findings: list[StorageFinding]) -> dict:
             entries.append(_free(0, disk.size_bytes))
         return {"size_bytes": disk.size_bytes, "table": facts.part_table_type, "entries": entries}
 
+    stale = stale_partitions(facts)
     placed = sorted(parts, key=lambda p: (p.start_bytes is None, p.start_bytes or 0, p.part_number or 0))
     cursor = 0
     for part in placed:
         extended = is_mbr_extended(part.part_type)
         if part.start_bytes is not None and part.start_bytes - cursor >= MIN_FREE_BYTES:
             entries.append(_free(cursor, part.start_bytes - cursor))
-        entries.append({"kind": "partition", **_node_entry(part, findings), "extended": extended})
+        entry = {"kind": "partition", **_node_entry(part, findings), "extended": extended}
+        if stale:
+            entry["stale"] = True
+        entries.append(entry)
         if part.start_bytes is not None:
             # An extended partition's node is 1 KiB: only its start moves the cursor.
             end = part.start_bytes if extended else part.start_bytes + (part.size_bytes or 0)

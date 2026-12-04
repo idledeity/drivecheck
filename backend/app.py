@@ -40,6 +40,7 @@ from analysis.self_tests import build_self_tests, recent_hours
 from analysis.drive_info import build_drive_info
 from analysis.storage_membership import storage_view
 from drives.storage_guard import check_destructive
+from drives.storage_stack import reread_partitions
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
 from database import db
@@ -85,11 +86,19 @@ discover_recipes()  # after operations: recipes name them
 probe_registry.discover()
 
 collector = Collector.from_config()
+
+
+def _reread_partitions(context) -> None:
+    """After a destructive job: the kernel re-reads the drive's partition table."""
+    if context.block_device_path:
+        reread_partitions(context.block_device_path)
+
 job_registry = JobRegistry.from_config(
     get_context=collector.get_drive_context,
     capture_smart=collector.capture_smart,
     is_locked=collector.is_drive_locked,
     storage_refusal=lambda context, ack: check_destructive(context, ack).refusal,
+    after_destructive=_reread_partitions,
 )
 locator = Locator()
 notifier = Dispatcher(

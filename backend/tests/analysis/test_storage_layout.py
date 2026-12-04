@@ -140,3 +140,21 @@ def test_no_sfdisk_shows_codes(monkeypatch):
     monkeypatch.setattr(partition_types, "_tables", lambda: ({}, {}))
     assert partition_type_name("0x83") == "0x83"
     assert partition_type_name("a19d880f-05fc-4d3b-a006-743f0f84911e") == "a19d880f-05fc-4d3b-a006-743f0f84911e"
+
+
+def test_lab_erased_sdc_partitions_are_stale():
+    # Real capture: badblocks -w overwrote sdc's GPT, so udev found no table, but
+    # the kernel still lists the two partitions it read at boot.
+    layout = lab_layout("erased_stale", "sdc")
+    assert layout["table"] is None
+    parts = [e for e in layout["entries"] if e["kind"] == "partition"]
+    assert [e["device"] for e in parts] == ["sdc1", "sdc2"]
+    assert all(e["stale"] is True for e in parts)
+    assert {e["tier"] for e in parts} == {None}
+
+
+def test_partitions_on_a_disk_with_a_table_are_not_stale():
+    disk = StorageNode(name="sdx", size_bytes=10 * GiB)
+    layout = storage_layout(StorageFacts(read_at=clock.now(), nodes=[disk, part(1, MiB, GiB)],
+                                         part_table_type="gpt", disk_udev_known=True), [])
+    assert "stale" not in layout["entries"][0]

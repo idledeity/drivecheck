@@ -62,7 +62,7 @@ def classify(facts: StorageFacts | None) -> list[StorageFinding]:
         findings.append(StorageFinding(IN_USE, disk, "Held by another program", None,
                                        "the kernel reports the device busy", f"{disk}:busy"))
     partitions = [n for n in facts.nodes if n.is_partition]
-    if partitions and not findings:
+    if partitions and not findings and not stale_partitions(facts):
         disk = facts.nodes[0].name
         findings.append(StorageFinding(
             DATA, disk, "Partition table", None,
@@ -70,6 +70,14 @@ def classify(facts: StorageFacts | None) -> list[StorageFinding]:
             f"{disk}:partitions"))
     findings.sort(key=lambda f: _TIER_ORDER[f.tier])
     return findings
+
+
+def stale_partitions(facts: StorageFacts) -> bool:
+    """The kernel still lists partitions the disk no longer has: udev probed the
+    disk and found no partition table (an erase overwrote it), but the kernel
+    keeps its last table read until it re-reads (BLKRRPART) or reboots."""
+    return (facts.disk_udev_known and facts.part_table_type is None
+            and any(n.is_partition for n in facts.nodes))
 
 
 def worst_tier(findings: list[StorageFinding]) -> str | None:

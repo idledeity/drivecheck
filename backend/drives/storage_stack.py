@@ -21,6 +21,7 @@ read it fresh, with check_exclusive, right before anything destructive.
 """
 
 import errno
+import fcntl
 import logging
 import os
 import re
@@ -70,10 +71,12 @@ def read_storage_facts(
                 dev_root / node.name, node.fs_uuid, _read_btrfs_num_devices, fresh=check_exclusive)
 
     disk_dev = _read(disk_dir / "dev")
+    disk_props = _udev_properties(udev_root / f"b{disk_dev}") if disk_dev else {}
     return StorageFacts(
         read_at=clock.now(),
         nodes=nodes,
-        part_table_type=_udev_properties(udev_root / f"b{disk_dev}").get("ID_PART_TABLE_TYPE") if disk_dev else None,
+        part_table_type=disk_props.get("ID_PART_TABLE_TYPE"),
+        disk_udev_known=bool(disk_props),
         imported_zfs_pools=_imported_zfs_pools(proc_root),
         active_lvm_vg_uuids=_active_lvm_vg_uuids(sys_root),
         scsi_vendor=_read(disk_dir / "device" / "vendor"),
@@ -316,6 +319,33 @@ def _exclusive_busy(device: Path) -> bool | None:
         return None
     os.close(fd)
     return False
+
+
+# _IO(0x12, 95): re-read the partition table, as `blockdev --rereadpt` does.
+BLKRRPART = 0x125F
+
+
+def reread_partitions(device: str) -> bool:
+    """Ask the kernel to re-read a disk's partition table, after a destructive
+    task: until something does, the kernel keeps listing the partitions it read
+    at boot even once the table is overwritten. Not part of polling: a re-read
+    reads the disk (waking an idle drive) and sends udev events, which can
+    auto-assemble arrays from what's on it. Opened O_EXCL, so it's skipped if
+    anything holds the disk. True if the kernel re-read it."""
+    try:
+        fd = os.open(device, os.O_RDONLY | os.O_EXCL)
+    except OSError as e:
+        logger.info("partition table of %s not re-read: %s", device, e.strerror)
+        return False
+    try:
+        fcntl.ioctl(fd, BLKRRPART)
+    except OSError as e:
+        logger.info("partition table of %s not re-read: %s", device, e.strerror)
+        return False
+    finally:
+        os.close(fd)
+    logger.info("re-read the partition table of %s", device)
+    return True
 
 
 def _list_names(path: Path) -> list[str]:

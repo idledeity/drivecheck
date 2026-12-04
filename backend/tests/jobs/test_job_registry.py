@@ -410,6 +410,31 @@ def _make_storage_registry(monkeypatch, op_cls, refusals: dict[str, str], seen: 
                        storage_refusal=refusal)
 
 
+def _make_hook_registry(monkeypatch, op_cls, calls: list):
+    monkeypatch.setattr(job_registry_module, "OPERATIONS", {"op": op_cls})
+    contexts = {g: drive_context(g) for g in ("d1", "d2")}
+    return JobRegistry(max_parallel=1, get_context=contexts.get, capture_smart=SmartRecorder(),
+                       after_destructive=lambda context: calls.append(context.guid))
+
+
+def test_the_after_destructive_step_runs_once_a_destructive_job_ends(monkeypatch):
+    calls = []
+    registry = _make_hook_registry(monkeypatch, DestructiveOperation, calls)
+    job = registry.create_jobs(["d1"], "op", {})[0]
+    ControllableOperation.instances[0].release()
+    wait_until(lambda: job.status == JobStatus.COMPLETED)
+    wait_until(lambda: calls == ["d1"])
+
+
+def test_the_after_destructive_step_skips_other_jobs_and_unstarted_ones(monkeypatch):
+    calls = []
+    registry = _make_hook_registry(monkeypatch, ControllableOperation, calls)
+    job = registry.create_jobs(["d1"], "op", {})[0]
+    ControllableOperation.instances[0].release()
+    wait_until(lambda: job.status == JobStatus.COMPLETED)
+    assert calls == []
+
+
 def test_destructive_jobs_carry_the_acknowledged_keys(monkeypatch):
     registry = _make_storage_registry(monkeypatch, DestructiveOperation, {}, [])
     jobs = registry.create_jobs(["d1", "d2"], "op", {}, {"d1": ["sdi1:zfs_member:1"]})

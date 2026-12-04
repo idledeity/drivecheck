@@ -104,13 +104,14 @@ function LayoutRow({ entry: e, findings, hot, onHot }: {
   }
   const own = findings.filter(f => f.device === e.device)
   return (
-    <tr className={[e.tier && `sf-${e.tier}`, hot && "sf-hot"].filter(Boolean).join(" ") || undefined} {...hover}>
+    <tr className={[e.tier && `sf-${e.tier}`, e.stale && "sf-stale", hot && "sf-hot"].filter(Boolean).join(" ") || undefined} {...hover}>
       <td className="sf-device">
         {/* Its colour in the bar; an extended partition has no segment, so a blank swatch keeps the names lined up. */}
-        <Swatch cls={e.extended ? "sf-swatch-none" : `sf-fam-${fsFamily(e.fs_type)}`} />{e.device}
+        <Swatch cls={e.extended ? "sf-swatch-none" : e.stale ? "sf-swatch-stale" : `sf-fam-${fsFamily(e.fs_type)}`} />{e.device}
       </td>
       <td className="sf-tag-cell">
         {e.tier && <span className="sf-tier" title={TIER_LABEL[e.tier]}>{SHORT_TIER[e.tier]}</span>}
+        {e.stale && <span className="sf-tier" title={STALE_NOTE}>Stale</span>}
       </td>
       <td className="sf-name-cell">
         {own.length > 0
@@ -129,7 +130,7 @@ function LayoutRow({ entry: e, findings, hot, onHot }: {
                 <FindingText finding={f} showDevice={false} showName={false} />
               </div>
             ))
-          : <span className="sf-dim">{plainContents(e)}</span>}
+          : <span className="sf-dim">{e.stale ? STALE_NOTE : plainContents(e)}</span>}
       </td>
     </tr>
   )
@@ -154,12 +155,14 @@ export function PartitionBar({ layout, hot = null, onHot, decorative = false, wa
 }) {
   const segments = layout.entries.filter(e => !(e.kind !== "free" && e.extended))
   if (segments.length === 0) return null
-  const parts = segments.filter(e => e.kind !== "free").length
+  const parts = segments.filter(e => e.kind !== "free" && !e.stale).length
+  const stale = segments.filter(e => e.kind !== "free" && e.stale).length
   const free = segments.reduce((n, e) => n + (e.kind === "free" ? e.size_bytes : 0), 0)
   // Shares of the whole, as flex weights (raw bytes run to 10^13).
   const total = segments.reduce((n, e) => n + (e.size_bytes ?? 0), 0) || 1
   const summary = [
     parts > 0 ? `${parts} ${parts === 1 ? "partition" : "partitions"}` : "No partitions",
+    stale > 0 && `${stale} stale ${stale === 1 ? "partition" : "partitions"} the disk no longer has`,
     free > 0 && `${formatBytes(free)} unallocated`,
   ].filter(Boolean).join(", ")
   // With warn, the frame glows in the worst tier's colour: a warning only when one is due.
@@ -179,7 +182,7 @@ export function PartitionBar({ layout, hot = null, onHot, decorative = false, wa
       {segments.map(e => {
         const key = entryKey(e)
         // Colour says what's on it; risk (the tier) is an edge, and only where it's about to be erased.
-        const cls = e.kind === "free" ? "sf-seg-free"
+        const cls = e.kind === "free" ? "sf-seg-free" : e.stale ? "sf-seg-stale"
           : [`sf-fam-${fsFamily(e.fs_type)}`, e.tier && e.tier !== "data" && `sf-risk-${e.tier}`].filter(Boolean).join(" ")
         return (
           <span
@@ -225,11 +228,13 @@ const SHORT_FS: Record<string, string> = {
 
 function segmentLabel(e: LayoutEntry): string {
   if (e.kind === "free") return "free"
+  if (e.stale) return "stale"
   return e.fs_type ? SHORT_FS[e.fs_type] ?? e.fs_type : "unknown"
 }
 
 function segmentTitle(e: LayoutEntry): string {
   if (e.kind === "free") return `Unallocated · ${formatBytes(e.size_bytes)}`
+  if (e.stale) return [e.device, e.size_bytes !== null && formatBytes(e.size_bytes), STALE_NOTE].filter(Boolean).join(" · ")
   return [
     e.device,
     e.size_bytes !== null && formatBytes(e.size_bytes),
@@ -238,6 +243,8 @@ function segmentTitle(e: LayoutEntry): string {
     e.label,
   ].filter(Boolean).join(" · ")
 }
+
+const STALE_NOTE = "Left over in the kernel: the disk has no partition table now. Clears when the table is re-read or at a reboot."
 
 /** A partition's colour in the bar, beside its name in the table. */
 function Swatch({ cls }: { cls: string }) {

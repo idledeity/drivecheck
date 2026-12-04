@@ -145,6 +145,9 @@ class StorageFacts:
     read_at: datetime
     nodes: list[StorageNode] = field(default_factory=list)  # the disk first, then its partitions
     part_table_type: str | None = None  # the disk's partition table, udev ID_PART_TABLE_TYPE: "gpt" | "dos"
+    # udev has a record for the disk: only then does a missing part_table_type
+    # mean the disk has no table (without udev nothing is known either way).
+    disk_udev_known: bool = False
     # Pools the loaded ZFS module has imported (/proc/spl/kstat/zfs); None when
     # ZFS isn't loaded — so no pool on this host is imported.
     imported_zfs_pools: list[str] | None = None

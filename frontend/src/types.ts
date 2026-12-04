@@ -430,6 +430,9 @@ export type LayoutEntry =
       swap: boolean
       /** Its worst finding's tier. */
       tier: StorageTier | null
+      /** Still listed by the kernel, but the disk's partition table is gone (an
+       *  erase overwrote it): clears when the table is re-read or at a reboot. */
+      stale?: boolean
       /** An MBR extended partition: holds the logical ones, no space of its own. */
       extended?: boolean
     }

@@ -4,7 +4,8 @@ names (zfs_member and ntfs as read on the dev box; ext4/swap as blkid -p
 printed them for scratch images — see tests/drives/fixtures/storage)."""
 
 from analysis.storage_membership import (
-    DATA, IN_USE, MEMBER, classify, refusal_reason, storage_view, unacknowledged_members, worst_tier,
+    DATA, IN_USE, MEMBER, classify, refusal_reason, stale_partitions, storage_view, unacknowledged_members,
+    worst_tier,
 )
 from drives.drive_models import StorageFacts, StorageHolder, StorageNode
 from system_utils import clock
@@ -119,6 +120,17 @@ def test_bare_partition_table_is_data():
     found = classify(facts(disk("sdc"), part("sdc1"), part("sdc2")))
     assert tiers(found) == [(DATA, "Partition table", None, "sdc")]
     assert found[0].detail == "2 partitions, no recognised filesystem"
+
+
+def test_partitions_left_after_the_table_is_gone_are_stale_not_data():
+    gone = facts(disk("sdc"), part("sdc1"), part("sdc2"), disk_udev_known=True)
+    assert stale_partitions(gone)
+    assert classify(gone) == []
+    # Without a udev record for the disk, a missing table type says nothing.
+    unknown = facts(disk("sdc"), part("sdc1"), part("sdc2"))
+    assert not stale_partitions(unknown)
+    assert not stale_partitions(facts(disk("sdc"), part("sdc1"), part_table_type="gpt", disk_udev_known=True))
+    assert not stale_partitions(facts(disk("sdc"), disk_udev_known=True))
 
 
 def test_hardware_raid_virtual_disk():

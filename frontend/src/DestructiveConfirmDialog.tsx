@@ -206,11 +206,12 @@ function ArrayNames({ findings }: { findings: StorageFinding[] }) {
 
 /** What a drive holds that erasing destroys, counted as partitions: real
  *  partitions (not free space, not the MBR extended container), or 1 for a
- *  filesystem or array written on the disk itself. Without a layout, the
+ *  filesystem or array written on the disk itself; not stale ones the disk no
+ *  longer has (LayoutEntry.stale). Without a layout, the
  *  devices its findings sit on. */
 function partitionCount(check: StorageCheck | undefined): number {
   if (!check) return 0
-  if (check.layout) return check.layout.entries.filter(e => e.kind !== "free" && !e.extended).length
+  if (check.layout) return check.layout.entries.filter(e => e.kind !== "free" && !e.extended && !e.stale).length
   return new Set(check.findings.map(f => f.device)).size
 }
 

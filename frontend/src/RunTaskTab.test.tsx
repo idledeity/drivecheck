@@ -345,7 +345,7 @@ describe('RunTaskTab', () => {
         expect(onRun).toHaveBeenCalledWith(['d1'], 'secure_erase', { passes: 1 }, { d1: [MD.key, LUKS.key] })
       })
 
-      it('counts partitions from the layout, leaving out free space and the extended container', async () => {
+      it('counts partitions from the layout, leaving out free space, the extended container and stale ones', async () => {
         const GB = 1e9
         const part = (device: string, n: number, extra: object = {}) => ({
           kind: 'partition' as const, device, number: n, start_bytes: n * GB, size_bytes: GB, type: 'Linux RAID', type_code: null, name: null,
@@ -353,6 +353,7 @@ describe('RunTaskTab', () => {
         })
         await renderWith({ d1: { ...check(MD), layout: { size_bytes: 6e12, table: 'dos', entries: [
           part('sdb1', 1), part('sdb2', 2, { extended: true, tier: null, fs_type: null }), part('sdb5', 5, { tier: null, fs_type: null }),
+          part('sdb6', 6, { tier: null, fs_type: null, stale: true }),
           { kind: 'free', start_bytes: 8 * GB, size_bytes: 5e12 },
         ] } } })
         const dialog = screen.getByRole('alertdialog')
