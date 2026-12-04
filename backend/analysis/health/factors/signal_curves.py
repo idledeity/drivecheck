@@ -20,16 +20,16 @@ class SignalFactor:
     unit: str = ""       # display suffix for its value
 
 
-# Unreadable now (data at risk today) and already lost weigh most; replaced
-# sectors less; wear and environment least. Any media error starts at 79 or
-# below (Degraded).
+# Unreadable now (data at risk today) weighs most; replaced sectors and
+# uncorrected errors less, since both are often lifetime counts of something
+# since dealt with (a recent rise is judged by counts_growing); wear and
+# environment least. Any media error starts at 79 or below (Degraded).
+_SETTLED_MEDIA = log_curve([(1, 79), (10, 69), (100, 56), (1000, 40), (10_000, 20)])
 SIGNAL_FACTORS: dict[str, SignalFactor] = {
     "pending": SignalFactor(MEDIA, "Pending sectors", 0.35,
                             log_curve([(1, 55), (10, 42), (100, 28), (1000, 15), (10_000, 8)])),
-    "uncorrected": SignalFactor(MEDIA, "Uncorrected errors", 0.35,
-                                log_curve([(1, 50), (10, 37), (100, 24), (1000, 12), (10_000, 6)])),
-    "reallocated": SignalFactor(MEDIA, "Reallocated sectors", 0.3,
-                                log_curve([(1, 79), (10, 69), (100, 56), (1000, 40), (10_000, 20)])),
+    "uncorrected": SignalFactor(MEDIA, "Uncorrected errors", 0.3, _SETTLED_MEDIA),
+    "reallocated": SignalFactor(MEDIA, "Reallocated sectors", 0.3, _SETTLED_MEDIA),
     "power_on_hours": SignalFactor(WEAR, "Power-on hours", 0.2,
                                    linear_curve([(40_000, 100), (50_000, 96), (70_000, 89), (100_000, 82)]), " h"),
     "load_unload_cycles": SignalFactor(WEAR, "Load/unload cycles", 0.2,
@@ -68,6 +68,9 @@ class SignalCurves:
 
     def signal_curves(self) -> dict[str, Curve]:
         return {key: f.curve for key, f in SIGNAL_FACTORS.items()}
+
+    def history_needs(self) -> dict:
+        return {}
 
     @staticmethod
     def _rated(attributes: list[dict]) -> dict[str, Factor]:

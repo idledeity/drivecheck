@@ -67,14 +67,14 @@ def test_signals_are_sent_only_where_they_change_with_the_carried_in_value_at_th
 def test_health_is_scored_per_poll_and_sent_only_when_it_changes():
     _signals("g1", "2026-01-01T13:00:00+00:00")
     _signals("g1", "2026-01-01T14:00:00+00:00", temp=31)                  # signal moves, score doesn't
-    _signals("g1", "2026-01-01T15:00:00+00:00", reallocated=1)            # 79 Degraded
+    _signals("g1", "2026-01-01T15:00:00+00:00", reallocated=1)            # one, and growing: 75 Degraded
     _signals("g1", "2026-01-01T16:00:00+00:00", reallocated=1, smart_passed=False)   # the drive says it's failing
 
     health = build_history(["g1"], "24h", now=NOW)["drives"]["g1"]["health"]
 
     assert [(p["t"], p["health_pct"], p["health_status"]) for p in health] == [
         ("2026-01-01T13:00:00+00:00", 100, "Healthy"),
-        ("2026-01-01T15:00:00+00:00", 79, "Degraded"),
+        ("2026-01-01T15:00:00+00:00", 75, "Degraded"),
         ("2026-01-01T16:00:00+00:00", 9, "Critical"),
     ]
 
@@ -86,8 +86,8 @@ def test_each_health_point_carries_the_factors_that_made_it():
     health = build_history(["g1"], "24h", now=NOW)["drives"]["g1"]["health"]
 
     assert health[0]["factors"] == [] and health[0]["floor"] is None
-    [factor] = [f for f in health[1]["factors"] if f["signal"] == "reallocated"]
-    assert (factor["role"], factor["points"]) == ("start", 79)
+    assert [(f["key"], f["role"], f["points"]) for f in health[1]["factors"]] == [
+        ("reallocated", "start", 79), ("reallocations_growing", "adds", -4.1)]
 
 
 def test_first_readings_are_each_signals_earliest_reported_value_in_or_before_the_range():
@@ -222,3 +222,27 @@ def test_a_full_read_from_before_the_range_counts_from_the_start():
 def test_a_full_read_before_any_signals_adds_no_point():
     _full_read("g1", "2026-01-01T13:00:00+00:00", [_FAILING_NOW])
     assert build_history(["g1"], "24h", now=NOW)["drives"]["g1"]["health"] == []
+
+
+def test_reallocations_growing_lowers_the_score_until_the_rise_leaves_the_window():
+    # 90d range: the rise on 2025-11-20 counts as growing for 30 days, to 2025-12-20.
+    _signals("g1", "2025-10-10T00:00:00+00:00", reallocated=6)
+    _signals("g1", "2025-11-20T00:00:00+00:00", reallocated=7)
+
+    health = build_history(["g1"], "90d", now=NOW)["drives"]["g1"]["health"]
+
+    at = {p["t"]: [f["key"] for f in p["factors"]] for p in health}
+    assert "reallocations_growing" in at["2025-11-20T00:00:00+00:00"]
+    assert at["2025-12-20T00:00:00+00:00"] == ["reallocated"]
+    assert health[-1]["t"] == "2025-12-20T00:00:00+00:00"
+
+
+def test_growth_from_before_the_range_counts_at_its_start():
+    _signals("g1", "2025-12-10T00:00:00+00:00", reallocated=6)
+    _signals("g1", "2025-12-30T00:00:00+00:00", reallocated=8)
+
+    [point] = build_history(["g1"], "24h", now=NOW)["drives"]["g1"]["health"]
+
+    assert point["t"] == "2026-01-01T12:00:00+00:00"
+    [growing] = [f for f in point["factors"] if f["key"] == "reallocations_growing"]
+    assert growing["value"] == "+2 in 30 days (6 → 8)"

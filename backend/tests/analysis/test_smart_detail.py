@@ -144,7 +144,8 @@ def test_a_selective_self_test_in_progress_stays_listed(read):
 def test_sas_real_hgst_with_defects_and_uncorrected_reads(read):
     fields = _fields(build_smart_detail(read("hgst_hus726060_sas")))
     assert (fields["grown_defects"]["value"], fields["grown_defects"]["status"]) == (5, "warn")
-    assert (fields["uncorrected_errors"]["value"], fields["uncorrected_errors"]["status"]) == (7, "crit")
+    # A lifetime count with no history: judged as settled, like reallocations.
+    assert (fields["uncorrected_errors"]["value"], fields["uncorrected_errors"]["status"]) == (7, "warn")
     assert fields["power_on_hours"]["status"] == "warn"           # 53,644 h ≥ 40,000
     assert fields["temperature"]["limit"] == {"value": 85, "kind": "trip"}
     assert fields["manufactured"]["value"] == "2015 week 22"

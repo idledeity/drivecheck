@@ -25,3 +25,6 @@ class SelfTest:
 
     def signal_curves(self) -> dict:
         return {}
+
+    def history_needs(self) -> dict:
+        return {}

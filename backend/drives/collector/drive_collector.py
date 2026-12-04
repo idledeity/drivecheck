@@ -61,6 +61,7 @@ from database import db
 from notifications import sources as notify
 from analysis.descriptor_rank import score_descriptor
 from analysis.health import score_health
+from analysis.stored_facts import signal_history
 from drives.tools.timeout import ProbeTimeout
 from drives.drive_models import (
     DCSignals, DriveContext, DriveDescriptor, DriveSnapshot, DriveState, DriveTelemetry, DriveTraits, DriveVitals,
@@ -627,8 +628,10 @@ class Collector:
             snapshot = run(snapshot, state.context)
         # Scored here, after the whole chain, not by a probe: probes report facts,
         # and the last probe has final authority over every signal health is judged on.
-        snapshot.health = score_health(snapshot.telemetry.signals, snapshot.extras)
         guid = state.context.guid
+        at = snapshot.telemetry.last_polled_at or clock.now()
+        history = signal_history([guid], at)[guid]
+        snapshot.health = score_health(snapshot.telemetry.signals, snapshot.extras, at, history)
         with self._lock:
             if not full:
                 snapshot.extras = {**state.snapshot.extras, **snapshot.extras}
@@ -639,7 +642,7 @@ class Collector:
                 missing = {f.name: getattr(previous, f.name) for f in fields(DCSignals)
                            if getattr(snapshot.telemetry.signals, f.name) is None}
                 snapshot.telemetry.signals = replace(snapshot.telemetry.signals, **missing)
-                snapshot.health = score_health(snapshot.telemetry.signals, snapshot.extras)
+                snapshot.health = score_health(snapshot.telemetry.signals, snapshot.extras, at, history)
             state.snapshot = snapshot
             sched = self._schedules.get(guid)
             if sched is not None:
@@ -970,7 +973,8 @@ class Collector:
             telemetry=DriveTelemetry(signals=signals, last_polled_at=captured_at),
             extras={k: v for k, v in report.items() if k != "signals"},
         )
-        snapshot.health = score_health(signals, snapshot.extras)
+        snapshot.health = score_health(signals, snapshot.extras, captured_at,
+                                       signal_history([guid], captured_at)[guid])
         state.snapshot = snapshot
         self._latest_snapshots[guid] = {
             "snapshot_id": row["id"], "captured_at": row["captured_at"], "signals": asdict(signals),

@@ -31,7 +31,7 @@ from jobs.job_registry import JobRegistry
 from jobs.job_models import JobStatus
 from jobs.queue_estimate import QueuedJob, estimate_starts
 from analysis.health import score_signals
-from analysis.stored_facts import snapshot_extras
+from analysis.stored_facts import many_signal_histories, signal_history, snapshot_extras
 from analysis.drive_history import RANGES as HISTORY_RANGES, build_history
 from analysis.smart_attributes import judge_report
 from analysis.smart_detail import build_smart_detail
@@ -141,27 +141,37 @@ def _health_json(health) -> dict:
     }
 
 
-def _with_judgements(snapshot: dict | None, report: dict | None = None) -> dict | None:
+def _with_judgements(snapshot: dict | None, report: dict | None = None, guid: str | None = None,
+                     captured_at: str | None = None, history: dict | None = None) -> dict | None:
     """A stored snapshot summary plus what its signals mean: per-signal
     ok/warn/crit flags and the health score with its factors. Derived when
     served, never stored, so every snapshot is judged by the current rules.
     Replaces any health stored by older versions. report: the raw report the
     signals came from, for the drive's own statements in it; when not given,
-    the one snapshot_id points at (if still kept) is looked up."""
+    the one snapshot_id points at (if still kept) is looked up. guid: the
+    drive's, so the score sees the drive's signal history up to the read
+    (when it was read: captured_at, else the snapshot's own); history: that
+    history already fetched (_job_histories), else it's looked up."""
     if not snapshot or "signals" not in snapshot:
         return snapshot
     if report is None:
         report = snapshot_extras(snapshot.get("snapshot_id"), snapshot.get("captured_at"))
-    health = score_signals(snapshot["signals"], report)
+    at = captured_at or snapshot.get("captured_at")
+    at = clock.parse(at) if guid and at else None
+    if at and history is None:
+        history = signal_history([guid], at)[guid]
+    health = score_signals(snapshot["signals"], report, at, history)
     return {**snapshot, "signal_flags": health.signal_flags, "health": _health_json(health)}
 
 
-def _smart_summary(before: dict | None, after: dict | None) -> dict:
+def _smart_summary(before: dict | None, after: dict | None, guid: str | None,
+                   history: dict | None = None) -> dict:
     """A job's condensed before/after SMART summaries plus their comparison.
-    The full reports are fetched separately via GET /api/jobs/<id>/smart."""
+    The full reports are fetched separately via GET /api/jobs/<id>/smart.
+    history: the drive's signal history, if already fetched (_job_histories)."""
     return {
-        "before": _with_judgements(before),
-        "after": _with_judgements(after),
+        "before": _with_judgements(before, guid=guid, history=history),
+        "after": _with_judgements(after, guid=guid, history=history),
         "comparison": compare_signals((before or {}).get("signals"), (after or {}).get("signals")),
     }
 
@@ -240,7 +250,17 @@ def _batches_for(batch_ids) -> dict:
     return {bid: (batch, compare_span(steps.get(bid, []))) for bid, batch in batches.items()}
 
 
-def _job_to_dict(job, batches: dict | None = None):
+def _job_histories(jobs: list[tuple[str, dict | None, dict | None]]) -> dict[str, dict]:
+    """The signal history of each drive with a stored SMART summary among
+    (drive guid, smart_before, smart_after), fetched once per drive for a
+    list of jobs rather than per summary."""
+    return many_signal_histories([
+        (guid, clock.parse(summary["captured_at"]))
+        for guid, *summaries in jobs for summary in summaries
+        if summary and "signals" in summary and summary.get("captured_at")])
+
+
+def _job_to_dict(job, batches: dict | None = None, histories: dict | None = None):
     if batches is None:
         batches = _batches_for([job.batch_id])
     progress = job_registry.get_progress(job.id) if job.status == JobStatus.RUNNING else None
@@ -262,7 +282,8 @@ def _job_to_dict(job, batches: dict | None = None):
         "created_at": clock.iso(job.created_at),
         "started_at": clock.iso(job.started_at) if job.started_at else None,
         "finished_at": clock.iso(job.finished_at) if job.finished_at else None,
-        "smart": _smart_summary(job.smart_before, job.smart_after),
+        "smart": _smart_summary(job.smart_before, job.smart_after, job.drive_guid,
+                                (histories or {}).get(job.drive_guid)),
         "logs": _job_logs(job.id, job.summary_log),
         "queue_position": job.queue_position,
         # When a queued job should start; only GET /api/jobs works it out.
@@ -519,8 +540,17 @@ def drive_raw_snapshot_latest(guid):
     return jsonify({
         "captured_at": row["captured_at"],
         "probe": row["probe"],
-        "raw": judge_report(json.loads(row["raw_json"])),
+        "raw": judge_report(json.loads(row["raw_json"]), None, *_history_at(guid, row["captured_at"])),
     })
+
+
+def _history_at(guid: str, captured_at: str | None) -> tuple:
+    """(read time, the drive's signal history up to it) for judging a stored
+    read, or (None, None) when its time isn't known."""
+    if not captured_at:
+        return None, None
+    at = clock.parse(captured_at)
+    return at, signal_history([guid], at)[guid]
 
 
 @app.route("/api/drives/<guid>/smart/detail")
@@ -536,9 +566,11 @@ def drive_smart_detail(guid):
     if row is None:
         return jsonify(None), 404
     report = json.loads(row["raw_json"])
-    raw = judge_report(report)
+    at, history = _history_at(guid, row["captured_at"])
+    raw = judge_report(report, None, at, history)
     smartctl = raw.get("smartctl")
-    judged = _with_judgements({"signals": raw["signals"]}, report) if raw.get("signals") else {}
+    judged = (_with_judgements({"signals": raw["signals"]}, report, guid, row["captured_at"], history)
+              if raw.get("signals") else {})
     return jsonify({
         "captured_at": row["captured_at"],
         "probe": row["probe"],
@@ -729,11 +761,18 @@ def list_jobs():
     loaded = {j.id for j in jobs}
     active_batches = sorted({j.batch_id for j in jobs if j.batch_id and j.status in (JobStatus.QUEUED, JobStatus.RUNNING)})
     earlier = [r for bid in active_batches for r in db.get_batch_jobs(bid) if r["id"] not in loaded]
-    return jsonify([{**_job_to_dict(j, batches), "estimated_start": starts.get(j.id)} for j in jobs]
-                   + [_history_row_to_dict(r, batches) for r in earlier])
+    histories = _job_histories([(j.drive_guid, j.smart_before, j.smart_after) for j in jobs]
+                               + [_row_summaries(r) for r in earlier])
+    return jsonify([{**_job_to_dict(j, batches, histories), "estimated_start": starts.get(j.id)} for j in jobs]
+                   + [_history_row_to_dict(r, batches, histories) for r in earlier])
 
 
-def _history_row_to_dict(row, batches: dict):
+def _row_summaries(row) -> tuple[str, dict | None, dict | None]:
+    """A stored job row's (drive guid, smart_before, smart_after), for _job_histories."""
+    return row["drive_guid"], _json_or_none(row["smart_before_json"]), _json_or_none(row["smart_after_json"])
+
+
+def _history_row_to_dict(row, batches: dict, histories: dict | None = None):
     op_cls = OPERATIONS.get(row["operation"])
     params = json.loads(row["params_json"])
     result = _json_or_none(row["result_json"])
@@ -755,7 +794,8 @@ def _history_row_to_dict(row, batches: dict):
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
-        "smart": _smart_summary(_json_or_none(row["smart_before_json"]), _json_or_none(row["smart_after_json"])),
+        "smart": _smart_summary(_json_or_none(row["smart_before_json"]), _json_or_none(row["smart_after_json"]),
+                                row["drive_guid"], (histories or {}).get(row["drive_guid"])),
         "logs": _job_logs(row["id"], row["summary_log"]),
         "batch": _batch_info(row["batch_id"], row["batch_step"], batches),
         "step_check": _step_check(_json_or_none(row["step_check_json"])),
@@ -798,7 +838,8 @@ def job_history():
         operations=_csv_arg("operation"), exclude_categories=_csv_arg("exclude_category"),
     )
     batches = _batches_for(r["batch_id"] for r in rows)
-    return jsonify([_history_row_to_dict(r, batches) for r in rows])
+    histories = _job_histories([_row_summaries(r) for r in rows])
+    return jsonify([_history_row_to_dict(r, batches, histories) for r in rows])
 
 
 @app.route("/api/notifications")
@@ -931,9 +972,10 @@ def latest_tasks():
     a job are left out."""
     rows = db.get_latest_tasks()
     batches = _batches_for(r["batch_id"] for r in rows)
+    histories = _job_histories([_row_summaries(r) for r in rows])
     latest: dict[str, list[dict]] = {}
     for r in rows:
-        latest.setdefault(r["drive_guid"], []).append(_history_row_to_dict(r, batches))
+        latest.setdefault(r["drive_guid"], []).append(_history_row_to_dict(r, batches, histories))
     return jsonify(latest)
 
 
@@ -975,14 +1017,16 @@ def create_jobs():
     return jsonify([_job_to_dict(j) for j in jobs]), 201
 
 
-def _full_report(summary: dict | None) -> dict | None:
+def _full_report(summary: dict | None, guid: str) -> dict | None:
     """The full raw SMART report a summary points at, judged, or None if there is
     none (capture failed) or it was pruned (collector.keep_job_snapshots off)."""
     snapshot_id = (summary or {}).get("snapshot_id")
     if snapshot_id is None:
         return None
     row = db.get_raw_snapshot(snapshot_id)
-    return judge_report(json.loads(row["raw_json"]), summary.get("signals")) if row else None
+    if row is None:
+        return None
+    return judge_report(json.loads(row["raw_json"]), summary.get("signals"), *_history_at(guid, row["captured_at"]))
 
 
 @app.route("/api/jobs/<job_id>/smart")
@@ -992,10 +1036,10 @@ def job_smart(job_id):
     summaries = db.get_job_smart(job_id)
     if summaries is None:
         return jsonify({"error": "unknown job"}), 404
-    before, after = summaries
+    before, after, guid = summaries
     return jsonify({
-        **_smart_summary(before, after),
-        "reports": {"before": _full_report(before), "after": _full_report(after)},
+        **_smart_summary(before, after, guid),
+        "reports": {"before": _full_report(before, guid), "after": _full_report(after, guid)},
     })
 
 

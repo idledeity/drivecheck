@@ -394,7 +394,7 @@ def _job_with_snapshots(before=_BEFORE, after=_AFTER_FAILED, job_id="job-s"):
 
 def test_get_job_smart_returns_the_summaries():
     db.record_job(_job_with_snapshots())
-    assert db.get_job_smart("job-s") == (_BEFORE, _AFTER_FAILED)
+    assert db.get_job_smart("job-s") == (_BEFORE, _AFTER_FAILED, "guid-1")
     assert db.get_job_smart("no-such-job") is None
 
 
@@ -441,7 +441,7 @@ def test_migration_adds_snapshot_columns_to_an_existing_jobs_table(isolated_data
                         error TEXT, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, reattach_json TEXT)""")
     db.init()
     db.record_job(_job_with_snapshots())
-    assert db.get_job_smart("job-s") == (_BEFORE, _AFTER_FAILED)
+    assert db.get_job_smart("job-s") == (_BEFORE, _AFTER_FAILED, "guid-1")
 
 
 def test_migration_adds_the_summary_log_column(isolated_data_dir):

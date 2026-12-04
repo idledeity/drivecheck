@@ -8,7 +8,8 @@ the current scorer — the one whose thresholds are published alongside it, so a
 chart's threshold lines and status bands match the score. Each point is scored
 with the signals at that time plus the attribute facts and self-test log of
 the latest full read at or before it, the same inputs the live score had
-(less any attribute read since that full read).
+(less any attribute read since that full read), and the earlier signal values
+the scorer judges change over time by, as they were at that point.
 """
 
 import logging
@@ -17,8 +18,8 @@ from datetime import datetime, timedelta
 
 from dataclasses import fields
 
-from analysis.health import health_thresholds, score_signals
-from analysis.stored_facts import many_snapshot_extras
+from analysis.health import active_scorer, health_thresholds, score_signals
+from analysis.stored_facts import many_snapshot_extras, signal_history
 from database import db
 from system_utils import clock
 from drives.drive_models import DCSignals
@@ -54,6 +55,11 @@ _BOOL_SIGNALS = {"smart_passed"}
 # A change row (in _signal_series) that sets the full read's facts from then
 # on: its value is that read's extras (None if they can't be read).
 _FULL_READ = "__full_read__"
+
+# A change row that only asks for a score: an earlier change ages out of the
+# window a test looks back over (e.g. reallocations stop counting as growing),
+# so the score can move with no new reading.
+_RESCORE = "__rescore__"
 
 
 def build_history(
@@ -104,9 +110,11 @@ def build_history(
     for row in full_reads:
         changes[row["drive_guid"]].append(
             {"captured_at": row["captured_at"], "signal": _FULL_READ, "value": facts.get(row["id"])})
+    history = signal_history(guids, now, since=start)
     for guid, rows in changes.items():
+        rows.extend(_rescore_events(history[guid], start, now))
         rows.sort(key=lambda r: r["captured_at"])    # stable, so same-time rows keep their order
-        drives[guid]["signals"], drives[guid]["health"] = _signal_series(rows, start_iso)
+        drives[guid]["signals"], drives[guid]["health"] = _signal_series(rows, start_iso, history[guid])
 
     # When each signal was first reported, in or before the range: a counter
     # whose first reading lands in the range was not seen before, so its
@@ -130,13 +138,24 @@ def build_history(
     }
 
 
-def _signal_series(rows: list, start_iso: str) -> tuple[dict[str, list], list]:
+def _rescore_events(history: dict[str, list], start: datetime, end: datetime) -> list[dict]:
+    """A _RESCORE row wherever one of the drive's earlier changes leaves the
+    window a test looks back over, within [start, end)."""
+    needs = active_scorer().history_needs
+    return [{"captured_at": clock.iso(t + needs[signal]), "signal": _RESCORE, "value": None}
+            for signal, changes in history.items() if signal in needs
+            for t, _ in changes if start <= t + needs[signal] < end]
+
+
+def _signal_series(rows: list, start_iso: str, history: dict | None = None) -> tuple[dict[str, list], list]:
     """One drive's change rows (time-ordered; bucketed signals at their bucket
     starts) as per-signal step series and a health step series. A value carried in from before the range is placed at
     the range start. Rows sharing a captured_at come from the same poll, so the
     score is taken once all of them are applied. _FULL_READ rows aren't a
-    series: they set the attribute facts scored with from then on. Each
-    health point carries the factors that made it, for the change log."""
+    series: they set the attribute facts scored with from then on; _RESCORE
+    rows only take a score. Each point is scored with history (see
+    stored_facts.signal_history) as it stood then. Each health point carries
+    the factors that made it, for the change log."""
     signals: dict[str, list] = {}
     health: list[dict] = []
     current: dict = {}
@@ -149,6 +168,9 @@ def _signal_series(rows: list, start_iso: str) -> tuple[dict[str, list], list]:
             name, value = rows[i]["signal"], rows[i]["value"]
             if name == _FULL_READ:
                 extras = value
+                i += 1
+                continue
+            if name == _RESCORE:
                 i += 1
                 continue
             if name in _BOOL_SIGNALS and value is not None:
@@ -165,7 +187,7 @@ def _signal_series(rows: list, start_iso: str) -> tuple[dict[str, list], list]:
             i += 1
         if not current:
             continue    # a full read before any signals: nothing to score yet
-        scored = score_signals(current, extras)
+        scored = score_signals(current, extras, clock.parse(t), history)
         point = {"t": t, "health_pct": scored.health_pct, "health_status": scored.health_status,
                  "factors": scored.factors, "floor": scored.floor}
         if health and health[-1]["t"] == t:

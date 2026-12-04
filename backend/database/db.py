@@ -1204,17 +1204,19 @@ def get_job_summary_log(job_id: str) -> str | None:
     return row[0] if row else None
 
 
-def get_job_smart(job_id: str) -> tuple[dict | None, dict | None] | None:
-    """Return a job's (smart_before, smart_after) summaries, or None if no such job.
-    Each summary's snapshot_id points at the full report in drive_raw_snapshots."""
+def get_job_smart(job_id: str) -> tuple[dict | None, dict | None, str] | None:
+    """Return a job's (smart_before, smart_after) summaries and its drive's
+    guid, or None if no such job. Each summary's snapshot_id points at the
+    full report in drive_raw_snapshots."""
     logger.debug("looking up SMART snapshots for job %s", job_id[:8])
     with _connection() as conn:
         row = conn.execute(
-            "SELECT smart_before_json, smart_after_json FROM jobs WHERE id = ?", (job_id,)
+            "SELECT smart_before_json, smart_after_json, drive_guid FROM jobs WHERE id = ?", (job_id,)
         ).fetchone()
     if row is None:
         return None
-    return tuple(json.loads(v) if v else None for v in row)
+    before, after, guid = row
+    return (json.loads(before) if before else None, json.loads(after) if after else None, guid)
 
 
 # ---------------------------------------------------------------------------

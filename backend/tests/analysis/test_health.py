@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from analysis.health import DEFAULT_SCORER, active_scorer, health_thresholds, score_health, score_signals
@@ -227,3 +229,98 @@ def test_a_scorer_takes_any_tests_and_combiner():
     assert (health.health_pct, health.health_status) == (25, "Critical")
     assert health.signal_flags == {"pending": "ok", "smart_passed": "ok"}
     assert scorer.signal_thresholds == {"pending": {"warn_gte": 7, "crit_gte": 7}}
+
+
+# ── reallocations growing ────────────────────────────────────────────────────
+
+_AT = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+
+
+def _days_ago(days):
+    return _AT - timedelta(days=days)
+
+
+def _growing(current, changes, at=_AT):
+    """Score a drive whose reallocated count is `current` now, after `changes`
+    ((days ago, value), oldest first)."""
+    history = {"reallocated": [(_days_ago(d), float(v)) for d, v in changes]}
+    return score_health(_ok(reallocated=current), at=at, history=history)
+
+
+def test_growth_in_the_window_lowers_the_score_below_the_count_alone():
+    health = _growing(8, [(40, 6), (2, 7)])
+    growing = _factor(health, "reallocations_growing")
+    assert growing["value"] == "+2 in 30 days (6 → 8)"
+    assert growing["role"] == "adds" and growing["kind"] == "media"
+    assert _factor(health, "reallocated")["role"] == "start"
+    assert health.health_pct < score_health(_ok(reallocated=8)).health_pct
+    assert health.health_status == "Degraded"
+
+
+def test_a_count_that_has_not_moved_in_the_window_is_not_growing():
+    health = _growing(8, [(40, 6), (31, 8)])
+    assert "reallocations_growing" not in [f["key"] for f in health.factors]
+
+
+def test_growth_counts_from_the_first_reading_when_the_drive_is_newer_than_the_window():
+    assert _factor(_growing(3, [(5, 1)]), "reallocations_growing")["value"] == "+2 in 30 days (1 → 3)"
+
+
+def test_every_rise_counts_even_across_a_counter_that_went_down():
+    assert _factor(_growing(2, [(40, 5), (10, 9), (5, 0)]), "reallocations_growing")["value"].startswith("+6 ")
+
+
+def test_changes_after_the_read_are_not_seen():
+    # Scoring a past read: a rise after it hasn't happened yet.
+    assert "reallocations_growing" not in [
+        f["key"] for f in _growing(6, [(40, 6), (1, 9)], at=_days_ago(3)).factors]
+
+
+def test_a_new_reallocation_costs_little_and_many_cost_a_lot():
+    one = _factor(_growing(1, [(40, 0)]), "reallocations_growing")["standalone"]
+    many = _factor(_growing(100, [(40, 0)]), "reallocations_growing")["standalone"]
+    assert one >= 80 and many < 50
+
+
+def test_without_a_read_time_or_history_growth_is_not_judged():
+    assert score_health(_ok(reallocated=8)).factors == score_health(_ok(reallocated=8), at=_AT).factors
+
+
+def test_the_scorer_asks_for_the_reallocated_history_it_judges():
+    assert DEFAULT_SCORER.history_needs == {"reallocated": timedelta(days=30), "uncorrected": timedelta(days=30)}
+    assert Scorer(name="other", tests=(_OneFactor(),), combiner=_Halver()).history_needs == {}
+
+
+# ── uncorrected errors: settled vs recent ────────────────────────────────────
+
+def _uncorrected(current, changes, **signals):
+    history = {"uncorrected": [(_days_ago(d), float(v)) for d, v in changes]}
+    return score_health(_ok(uncorrected=current, **signals), at=_AT, history=history)
+
+
+def test_settled_uncorrected_errors_weigh_like_reallocations():
+    health = _uncorrected(7, [(40, 7)])
+    assert "uncorrected_growing" not in [f["key"] for f in health.factors]
+    assert _factor(health, "uncorrected")["standalone"] == _factor(score_health(_ok(reallocated=7)), "reallocated")["standalone"]
+    assert health.health_status == "Degraded" and health.signal_flags["uncorrected"] == "warn"
+
+
+def test_a_recent_uncorrected_error_weighs_as_pending_does():
+    health = _uncorrected(8, [(40, 7), (3, 8)])
+    growing = health.factors[0]
+    assert (growing["key"], growing["role"], growing["standalone"]) == ("uncorrected_growing", "start", 50)
+    assert growing["signal"] == "uncorrected"
+
+
+def test_a_signal_is_flagged_by_the_worst_factor_judging_it():
+    # The count alone (17) would be warn; ten new ones this month are crit.
+    assert _uncorrected(17, [(40, 17)]).signal_flags["uncorrected"] == "warn"
+    assert _uncorrected(17, [(40, 7), (3, 17)]).signal_flags["uncorrected"] == "crit"
+
+
+def test_a_drive_with_an_old_bad_patch_since_rewritten_is_degraded_not_failing():
+    # sdi on 2026-12-03: 7 old read errors, 108 pending rewritten (2 remapped).
+    history = {"uncorrected": [(_days_ago(40), 7.0)],
+               "reallocated": [(_days_ago(40), 5.0), (_days_ago(2), 7.0)]}
+    health = score_health(_ok(uncorrected=7, reallocated=7, pending=0, power_on_hours=54_052), at=_AT, history=history)
+    assert health.health_status == "Degraded" and 55 <= health.health_pct <= 65

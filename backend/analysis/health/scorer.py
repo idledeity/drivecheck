@@ -6,6 +6,7 @@ the factor that judged the signal).
 
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import cached_property
 
 from analysis.health.curves import first_where
@@ -13,6 +14,8 @@ from analysis.health.model import Combiner, FactorTest, HealthFacts
 from drives.drive_models import DriveHealth
 
 logger = logging.getLogger(__name__)
+
+_FLAG_RANK = ("ok", "warn", "crit")
 
 
 @dataclass(frozen=True)
@@ -24,10 +27,12 @@ class Scorer:
     def score(self, facts: HealthFacts) -> DriveHealth:
         factors = [f for test in self.tests for f in test.evaluate(facts)]
 
+        # A signal more than one factor judges (its count, and its count
+        # rising) is flagged by the worst of them.
         flags = {key: "ok" for key in self.signal_thresholds}
         for f in factors:
             if f.signal in flags:
-                flags[f.signal] = self.combiner.flag(f.standalone)
+                flags[f.signal] = max(flags[f.signal], self.combiner.flag(f.standalone), key=_FLAG_RANK.index)
         flags["smart_passed"] = "crit" if facts.signals.smart_passed is False else "ok"
 
         if facts.signals.smart_passed is None:
@@ -39,6 +44,17 @@ class Scorer:
         logger.debug("scored health (%s): %s %s factors=%s", self.name, combined.score, status, combined.factors)
         return DriveHealth(health_pct=combined.score, health_status=status, signal_flags=flags,
                            factors=combined.factors, floor=combined.floor)
+
+    @cached_property
+    def history_needs(self) -> dict[str, timedelta]:
+        """Each signal any test reads earlier values of, and the furthest
+        back one asks for: what callers fetch into HealthFacts.history."""
+        needs: dict[str, timedelta] = {}
+        for test in self.tests:
+            # Optional: a test that judges no change over time needn't have it.
+            for signal, back in getattr(test, "history_needs", dict)().items():
+                needs[signal] = max(back, needs.get(signal, back))
+        return needs
 
     @cached_property
     def signal_thresholds(self) -> dict[str, dict[str, int | None]]:

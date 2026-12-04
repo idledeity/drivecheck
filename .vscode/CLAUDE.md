@@ -551,25 +551,34 @@ are always shown against current thresholds. Rows stored by older versions with 
 `analysis/health/`. Answers "how likely is this drive to fail, with data
 loss, soon" — not a sum of penalties. Built to be swappable later (one
 scorer today, no settings UI yet):
-- `model.py`: `HealthFacts` (signals, attribute rows, self-test log — all
-  stored facts), `Factor`, and the two interfaces: `FactorTest.evaluate(facts)
-  → [Factor]` (+ `signal_curves()` for thresholds) and `Combiner`
+- `model.py`: `HealthFacts` (signals, attribute rows, self-test log, read
+  time `at`, `history` of earlier signal values — all stored facts), `Factor`,
+  and the two interfaces: `FactorTest.evaluate(facts) → [Factor]` (+
+  `signal_curves()` for thresholds, optional `history_needs()` → {signal:
+  how far back}) and `Combiner`
   (`combine`, `status_for`, `flag`, `bands`). Statuses are the fixed
   `STATUSES` list the UI knows.
 - `scorer.py`: `Scorer(tests, combiner)` adds the shared rules (Unrated
   without a verdict; a signal's flag from the factor that judged it) and
-  derives `signal_thresholds` from the curves + the combiner's flag rule.
+  derives `signal_thresholds` from the curves + the combiner's flag rule,
+  and `history_needs` (the union of its tests').
   `DEFAULT_SCORER` / `active_scorer()` / `health_thresholds()` in `__init__`.
-  Future: pick the scorer in settings, extra tests (per-model AFR,
-  reallocations growing), custom files discovered like custom probes.
+  Future: pick the scorer in settings, extra tests (per-model AFR), custom
+  files discovered like custom probes.
 - Tests (`factors/`): `signal_curves` (log-scale for sector/error counts;
   cycle counts against the drive's own rating and NVMe wear), `drive_verdict`
   (one factor for everything the drive says about itself: overall FAILED,
   attribute at its own threshold, NVMe critical warning = 10; attribute failed
-  in the past = 75), `self_test` (latest failed = 30).
+  in the past = 75), `self_test` (latest failed = 30), `counts_growing`
+  (every rise in the 30 days up to the read; gone once 30 days pass without
+  one: `reallocated` +1 → 85 … +10,000 → 12, `uncorrected` +1 → 50 … +10,000 → 6
+  (as pending); both weight 0.35 and flag their signal — a signal judged
+  by several factors takes the worst flag). Standing `uncorrected` is judged
+  like `reallocated` (same curve, 0.3): on SAS/NVMe it's a lifetime count of
+  failed reads, often long since dealt with; recency carries the weight.
 - Combiner `combiners/worst_first.py`: worst factor is the start; each other
   multiplies what's left by `1 − weight × (100 − standalone)/100` (weights:
-  verdict/self-test/pending/uncorrected 0.35, reallocated 0.3, wear 0.2,
+  verdict/self-test/pending/growing 0.35, reallocated/uncorrected 0.3, wear 0.2,
   environment 0.1). Floors: wear (+environment) alone ≥ 80, environment alone
   ≥ 95; an answering drive ≥ 1. Bands: Healthy ≥95 · Aging ≥80 · Degraded ≥40
   · Failing ≥15 · Critical below. Flag warn once a factor costs anything, crit
@@ -577,7 +586,11 @@ scorer today, no settings UI yet):
 - Tests must stay pure and fast: the history chart rescores every point.
   Each history point (and a job's before/after summary) is scored with its
   signals plus the latest full read's extras at or before it
-  (`analysis/stored_facts.py`, cached by snapshot id + captured_at).
+  (`analysis/stored_facts.py`, cached by snapshot id + captured_at), and
+  `signal_history` (drive_signals changes from a window before the read; the
+  test ignores changes after `at`, so one fetch per drive serves a whole job
+  list or chart — `many_signal_histories`, `_job_histories`). The chart adds
+  `_RESCORE` points where a change leaves a test's window.
 - API: `/api/drives` `health_factors` / `health_floor`; snapshot `health`
   carries `factors` / `floor`.
 - UI: `HealthFactors` (Overview, card health popover, Report + its copied

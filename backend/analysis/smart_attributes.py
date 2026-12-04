@@ -15,6 +15,8 @@ A row takes the worst status of the inputs it has; a row with none is ok.
 import logging
 from collections.abc import Callable
 
+from datetime import datetime
+
 from analysis.health import score_signals
 from analysis.severity import flag
 
@@ -79,12 +81,14 @@ def judge_row(row: dict, signal_flags: dict[str, str]) -> dict:
     }
 
 
-def judge_report(raw: dict, signals: dict | None = None) -> dict:
+def judge_report(raw: dict, signals: dict | None = None,
+                 at: datetime | None = None, history: dict | None = None) -> dict:
     """A stored raw snapshot (drive_raw_snapshots.raw_json) with its
     smart_attributes and self_test_log rows judged. Signal flags come from the
     snapshot's own stored signals, else `signals` (e.g. the job summary that
-    points at an older snapshot stored without them)."""
-    signal_flags = score_signals(raw.get("signals") or signals, raw).signal_flags
+    points at an older snapshot stored without them), judged with the drive's
+    signal history up to `at` where given (a count rising is flagged worse)."""
+    signal_flags = score_signals(raw.get("signals") or signals, raw, at, history).signal_flags
     judged = dict(raw)
     for key in ("smart_attributes", "self_test_log"):
         if key in raw:

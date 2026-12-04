@@ -5,6 +5,7 @@ from (FactorTest, Combiner). See analysis.health for how they fit together.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from drives.drive_models import DCSignals
@@ -32,13 +33,20 @@ class HealthFacts:
     signals         — the drive's DCSignals at the time
     attributes      — the latest read's AttributeFact rows (smart_attributes)
     self_test_log   — the drive's self-test log rows, newest first
+    at              — when these facts were read (None: unknown, and tests
+                      that judge change over time find nothing)
+    history         — earlier values of the signals the scorer's tests ask
+                      for (Scorer.history_needs), each signal's changes up to
+                      `at` oldest first as (time, value), starting with the
+                      value current at the start of the asked-for window
 
     Planned (add when a test needs them): the drive's traits (model, for a
-    per-model failure-rate baseline) and a lookup of earlier signals up to
-    this read (for "reallocations growing")."""
+    per-model failure-rate baseline)."""
     signals: DCSignals
     attributes: list[dict] = field(default_factory=list)
     self_test_log: list[dict] = field(default_factory=list)
+    at: datetime | None = None
+    history: dict[str, list[tuple[datetime, float]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,11 @@ class FactorTest(Protocol):
     def evaluate(self, facts: HealthFacts) -> list[Factor]: ...
 
     def signal_curves(self) -> dict: ...
+
+    def history_needs(self) -> dict[str, timedelta]:
+        """The signals whose earlier values this test reads, and how far back
+        before the read, so callers can fetch them into HealthFacts.history."""
+        ...
 
 
 @dataclass(frozen=True)
