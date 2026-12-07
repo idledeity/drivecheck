@@ -63,6 +63,12 @@ class SelfTestReader(ABC):
         when there is no percent to estimate from."""
         return None
 
+    def reports_status(self, data: dict) -> bool:
+        """Whether data holds this interface's self-test state at all. Without
+        it, status() would read a missing field as a finished, failed test.
+        SCSI can't tell: a drive with an empty log has no scsi_self_test_0."""
+        return True
+
     @abstractmethod
     def status(self, data: dict) -> Running | Finished:
         """The drive's current self-test state. Finished may still be a previous
@@ -102,6 +108,9 @@ _ATA_IN_PROGRESS = 0xF
 
 class AtaReader(SelfTestReader):
     test_types = frozenset({SelfTestType.SHORT, SelfTestType.LONG, SelfTestType.CONVEYANCE})
+
+    def reports_status(self, data: dict) -> bool:
+        return "status" in data.get("ata_smart_data", {}).get("self_test", {})
 
     def status(self, data: dict) -> Running | Finished:
         status = data.get("ata_smart_data", {}).get("self_test", {}).get("status", {})
@@ -214,6 +223,9 @@ class NvmeReader(SelfTestReader):
     # operation; no real NVMe self-test output has been captured to test them yet.
 
     test_types = frozenset({SelfTestType.SHORT, SelfTestType.LONG})
+
+    def reports_status(self, data: dict) -> bool:
+        return "nvme_self_test_log" in data
 
     def status(self, data: dict) -> Running | Finished:
         log = data.get("nvme_self_test_log", {})

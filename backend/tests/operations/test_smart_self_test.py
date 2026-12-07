@@ -220,6 +220,63 @@ def test_ata_late_registration_is_waited_for(smartctl_script):
 
 
 # ---------------------------------------------------------------------------
+# Polls that get no self-test state back: a timeout, or the drive pulled
+# ---------------------------------------------------------------------------
+
+# Real `smartctl -j -a -d sat` output for a device node that isn't there.
+MISSING_DEVICE = json.loads((Path(__file__).parent / "fixtures" / "smart_missing_device.json").read_text())
+
+
+def test_one_timed_out_poll_mid_test_is_not_a_result(smartctl_script):
+    smartctl_script.extend([
+        _ata([]),
+        _ata([], remaining=90),
+        {},
+        _ata([], remaining=40),
+        _ata([_ata_entry()], status="completed without error"),
+    ])
+    _op, result = _run(DriveType.HDD)
+    assert "without error" in result["result"]
+
+
+@pytest.mark.parametrize("drive_type,before,running", [
+    (DriveType.HDD, _ata([]), _ata([], remaining=90)),
+    (DriveType.SAS, _scsi(STALE_SCSI), _scsi([_scsi_entry(result="Self test in progress ...")] + STALE_SCSI,
+                                             in_progress=True)),
+])
+def test_drive_pulled_mid_test_fails_saying_so(smartctl_script, drive_type, before, running):
+    smartctl_script.extend([before, running, MISSING_DEVICE])
+    with pytest.raises(RuntimeError, match=r"lost contact with /dev/sdz.*No such device"):
+        _run(drive_type)
+
+
+def test_drive_back_before_the_limit_carries_on(smartctl_script):
+    smartctl_script.extend([_ata([]), _ata([], remaining=90)]
+                           + [MISSING_DEVICE] * (smart_self_test_base._NO_ANSWER_POLL_LIMIT - 1)
+                           + [_ata([], remaining=40), _ata([_ata_entry()], status="completed without error")])
+    _op, result = _run(DriveType.HDD)
+    assert "without error" in result["result"]
+
+
+def test_no_answer_before_the_start_refuses_to_start(smartctl_script, monkeypatch):
+    started = []
+    monkeypatch.setattr(smart_self_test_base.smartctl, "self_test_start",
+                        lambda *_a: started.append(1) or SmartctlResult(True, ""))
+    smartctl_script.append({})
+    with pytest.raises(RuntimeError, match="before starting: smartctl timed out"):
+        _run(DriveType.HDD)
+    assert not started
+
+
+def test_reattach_with_no_answer_says_why(smartctl_script):
+    smartctl_script.append(MISSING_DEVICE)
+    op = SmartSelfTestLongOperation()
+    op._save_reattach_cb = lambda: None
+    with pytest.raises(ReattachFailed, match="No such device"):
+        op.reattach(_context(DriveType.HDD), {}, {"start_hours": 100})
+
+
+# ---------------------------------------------------------------------------
 # Real SAS responses — captured around a short self-test on a real drive
 # ---------------------------------------------------------------------------
 

@@ -56,6 +56,24 @@ _SMARTCTL_CALL_TIMEOUT_SECONDS = 30
 # How many polls a finished-looking status may go unconfirmed (test never seen
 # running, no new self-test log entry) before the job fails rather than passes.
 _UNCONFIRMED_POLL_LIMIT = 10
+# How many polls in a row may get no self-test state back (a smartctl timeout,
+# the drive gone or not answering) before the job fails. One missed poll is
+# not a result: read as one, it would fail a Long test hours in.
+_NO_ANSWER_POLL_LIMIT = 10
+
+
+def _no_answer(data: dict, reader: SelfTestReader) -> str | None:
+    """Why data says nothing about the self-test, or None if it does: smartctl
+    timed out (empty), couldn't open the device or parse its arguments (exit
+    status bits 0-1), or the drive left its self-test state out."""
+    if not data:
+        return "smartctl timed out"
+    if data.get("smartctl", {}).get("exit_status", 0) & 0b11:
+        errors = [m.get("string", "") for m in data["smartctl"].get("messages", []) if m.get("severity") == "error"]
+        return errors[0] if errors else "smartctl could not open the drive"
+    if not reader.reports_status(data):
+        return "the drive did not report its self-test status"
+    return None
 
 
 def _log_has_new_entry(before: list[dict], after: list[dict]) -> bool:
@@ -129,7 +147,13 @@ class SmartSelfTestOperation(OperationBase):
 
         self._message = "Starting"
         with ProbeTimeout(_SMARTCTL_CALL_TIMEOUT_SECONDS):
-            self._log_before_start = reader.log(smartctl.attributes_all(device, access_type))
+            before = smartctl.attributes_all(device, access_type)
+        # The log read here is what a new entry is judged against: an empty
+        # read would make any old entry look like this test's.
+        if (reason := _no_answer(before, reader)) is not None:
+            self._message = "Failed"
+            raise RuntimeError(f"could not read the self-test state on {device} before starting: {reason}")
+        self._log_before_start = reader.log(before)
         with ProbeTimeout(_SMARTCTL_CALL_TIMEOUT_SECONDS):
             start_result = smartctl.self_test_start(device, access_type, self.test_type)
         if not start_result.success:
@@ -163,6 +187,9 @@ class SmartSelfTestOperation(OperationBase):
 
         with ProbeTimeout(_SMARTCTL_CALL_TIMEOUT_SECONDS):
             data = smartctl.attributes_all(device, access_type)
+
+        if (reason := _no_answer(data, reader)) is not None:
+            raise ReattachFailed(f"could not read the self-test state on {device}: {reason}")
 
         if isinstance(reader.status(data), Running):
             # Stamped before our start means a different test is running. A later
@@ -202,6 +229,7 @@ class SmartSelfTestOperation(OperationBase):
         reader = self._reader
         first_poll = True
         unconfirmed_polls = 0
+        missed_polls = 0
         log_seen = bool(self._log_before_start)
         while True:
             if self._cancel_event.wait(_POLL_INTERVAL_SECONDS):
@@ -212,6 +240,18 @@ class SmartSelfTestOperation(OperationBase):
 
             with ProbeTimeout(_SMARTCTL_CALL_TIMEOUT_SECONDS):
                 data = smartctl.attributes_all(device, access_type)
+
+            if (reason := _no_answer(data, reader)) is not None:
+                missed_polls += 1
+                logger.warning("self-test poll for %s got no answer (%d of %d): %s",
+                               device, missed_polls, _NO_ANSWER_POLL_LIMIT, reason)
+                if missed_polls >= _NO_ANSWER_POLL_LIMIT:
+                    self._message = "Failed"
+                    raise RuntimeError(f"lost contact with {device}: no self-test status for "
+                                       f"{missed_polls} polls in a row ({reason})")
+                self._message = "Drive not answering"
+                continue
+            missed_polls = 0
 
             if first_poll and capture_start_hours:
                 self._start_hours = reader.start_hours(data)
