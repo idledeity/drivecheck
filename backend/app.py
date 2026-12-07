@@ -286,8 +286,10 @@ def _job_to_dict(job, batches: dict | None = None, histories: dict | None = None
                                 (histories or {}).get(job.drive_guid)),
         "logs": _job_logs(job.id, job.summary_log),
         "queue_position": job.queue_position,
-        # When a queued job should start; only GET /api/jobs works it out.
+        # When a queued job should start, and how long it should then run;
+        # only GET /api/jobs works them out.
         "estimated_start": None,
+        "estimated_seconds": None,
         "batch": _batch_info(job.batch_id, job.batch_step, batches),
         "step_check": _step_check(job.step_check),
         # Storage finding keys the user confirmed erasing (destructive jobs only).
@@ -763,7 +765,10 @@ def list_jobs():
     earlier = [r for bid in active_batches for r in db.get_batch_jobs(bid) if r["id"] not in loaded]
     histories = _job_histories([(j.drive_guid, j.smart_before, j.smart_after) for j in jobs]
                                + [_row_summaries(r) for r in earlier])
-    return jsonify([{**_job_to_dict(j, batches, histories), "estimated_start": starts.get(j.id)} for j in jobs]
+    return jsonify([{**_job_to_dict(j, batches, histories), "estimated_start": starts.get(j.id),
+                     # Cached by _queue_starts just now, so no second working out.
+                     "estimated_seconds": _job_estimate_seconds(j) if j.status == JobStatus.QUEUED else None}
+                    for j in jobs]
                    + [_history_row_to_dict(r, batches, histories) for r in earlier])
 
 

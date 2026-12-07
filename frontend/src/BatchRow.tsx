@@ -9,7 +9,8 @@ import { JobRow, QueueMoveButtons, type QueueSlot } from "./JobRow"
 import { STATUS_ICON } from "./jobStatusIcon"
 import { smartRiseNote, smartRises } from "./smartRises"
 import DriveChip from "./DriveChip"
-import { queuedTime } from "./taskEstimate"
+import { batchTimeLeft, formatApproxDuration, formatFutureTime, queuedTime } from "./taskEstimate"
+import { useJobTiming } from "./useJobTiming"
 import { useNow as useMinuteNow } from "./useNow"
 import "./JobRow.css"
 
@@ -43,9 +44,18 @@ export function BatchRow({ steps, drive, onCancel, onCancelBatch, compact = fals
   // No step started yet: when the next one should start, else when it was queued.
   const next = steps.find(j => j.status === "queued") ?? steps[0]
   const waiting = active && !state.startedAt ? queuedTime(steps[0].created_at, next.estimated_start, minuteNow) : null
+  // Once started: the whole batch's time left, the running step's counting down.
+  const { remainingSeconds } = useJobTiming(steps.find(j => j.status === "running"))
+  const left = active && state.startedAt ? batchTimeLeft(steps, remainingSeconds) : null
+  const leftText = left ? ` · ${left.partial ? "at least " : "~"}${formatApproxDuration(left.seconds)} left` : ""
+  const leftTitle = left
+    ? left.partial
+      ? "Time left for the steps still to run, not counting steps with nothing to go on"
+      : `Time left for the steps still to run: done around ${formatFutureTime(now + left.seconds * 1000, now)}`
+    : undefined
   const time = active
     ? state.startedAt
-      ? `started ${formatClock(state.startedAt)} · ${formatDuration((now - new Date(state.startedAt).getTime()) / 1000)}`
+      ? `started ${formatClock(state.startedAt)} · ${formatDuration((now - new Date(state.startedAt).getTime()) / 1000)}${leftText}`
       : waiting!.text
     : state.finishedAt
       ? `${state.startedAt ? `${formatDuration((new Date(state.finishedAt).getTime() - new Date(state.startedAt).getTime()) / 1000)} · ` : ""}${formatRelativeTime(state.finishedAt)}`
@@ -75,7 +85,7 @@ export function BatchRow({ steps, drive, onCancel, onCancelBatch, compact = fals
           ? <span className="queue-note">{queue.note}</span>
           : outcome && <span className={`queue-outcome${bad ? " bad" : ""}`} title={outcome}>{outcome}</span>}
         <div className="queue-right">
-          {time && <span className="queue-time" title={waiting?.title}>{time}</span>}
+          {time && <span className="queue-time" title={waiting?.title ?? leftTitle}>{time}</span>}
           {queue && <QueueMoveButtons queue={queue} />}
           {active && (
             <button className="queue-cancel" title="Cancel batch" aria-label={`Cancel batch: ${name}`} onClick={cancelBatch}>

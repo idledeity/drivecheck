@@ -237,6 +237,7 @@ export type Job = {
   logs: JobLogs
   queue_position: number | null  // run order while queued (0 starts first), else null
   estimated_start: string | null // when a queued job should start (GET /api/jobs only), if that can be estimated
+  estimated_seconds?: number | null // how long a queued job should run (GET /api/jobs only), if that can be estimated
   batch: JobBatch | null         // the batch this job is a step of, else null (a standalone job)
   step_check: StepCheck | null   // a batch step's pass/fail check on its SMART readings, if any
 }

@@ -1,4 +1,5 @@
 import { formatClock } from "./format"
+import type { Job } from "./types"
 
 // Estimated task times, as the Run Task form and queued rows show them: worked out by the
 // backend per drive (operations.estimate), summed up here across drives.
@@ -98,4 +99,21 @@ export function queuedTime(createdAt: string, estimatedStart: string | null, now
   // Due now, or overdue: the estimates ahead of it ran long.
   const text = start - now < 60_000 ? "starts soon" : `starts ~${formatFutureTime(start, now)}`
   return { text, title: `${queued}; estimated start, from the estimates of the tasks ahead of it` }
+}
+
+/** How long a batch has left: its running step's time left (`runningLeft`)
+ *  plus each queued step's own estimate. Steps run back to back once a batch
+ *  starts, so no waiting is added. `partial` when a step has nothing to go on
+ *  (left out of the sum); null when none has. */
+export function batchTimeLeft(steps: Job[], runningLeft: number | null): { seconds: number; partial: boolean } | null {
+  let seconds = 0, known = 0, partial = false
+  for (const job of steps) {
+    const part = job.status === "running" ? runningLeft
+      : job.status === "queued" ? job.estimated_seconds ?? null
+      : undefined
+    if (part === undefined) continue
+    if (part === null) partial = true
+    else { seconds += part; known++ }
+  }
+  return known === 0 ? null : { seconds, partial }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { estimateDetails, estimateSummary, formatApproxDuration, formatDurationSpan, formatFutureTime, queuedTime } from './taskEstimate'
+import { batchTimeLeft, estimateDetails, estimateSummary, formatApproxDuration, formatDurationSpan, formatFutureTime, queuedTime } from './taskEstimate'
+import { makeJob } from './test/fixtures'
 
 const NOW = new Date(2026, 10, 30, 14, 0).getTime()  // Mon 30 Nov 2026, 14:00 local
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -74,5 +75,27 @@ describe('queuedTime', () => {
     expect(queuedTime(created, new Date(NOW + 2 * 3600_000).toISOString(), NOW).text).toBe(`starts ~${clock(NOW + 2 * 3600_000)}`)
     expect(queuedTime(created, new Date(NOW - 60_000).toISOString(), NOW).text).toBe('starts soon')
     expect(queuedTime(created, null, NOW)).toEqual({ text: `queued ${clock(NOW - 3600_000)}`, title: `Queued ${clock(NOW - 3600_000)}; no estimate of when it starts` })
+  })
+})
+
+describe('batchTimeLeft', () => {
+  const done = makeJob({ status: 'completed' })
+  const skipped = makeJob({ status: 'skipped' })
+  const running = makeJob({ status: 'running' })
+  const queued = (s: number | null) => makeJob({ status: 'queued', estimated_seconds: s })
+
+  it("adds the running step's time left to each queued step's estimate", () => {
+    expect(batchTimeLeft([done, running, queued(3600), skipped], 600)).toEqual({ seconds: 4200, partial: false })
+  })
+
+  it('sums only the queued steps between steps', () => {
+    expect(batchTimeLeft([done, queued(100), queued(200)], null)).toEqual({ seconds: 300, partial: false })
+  })
+
+  it('is partial when a step has nothing to go on, and null when none has', () => {
+    expect(batchTimeLeft([running, queued(3600)], null)).toEqual({ seconds: 3600, partial: true })
+    expect(batchTimeLeft([running, queued(null)], 60)).toEqual({ seconds: 60, partial: true })
+    expect(batchTimeLeft([running, queued(null)], null)).toBeNull()
+    expect(batchTimeLeft([done, skipped], null)).toBeNull()
   })
 })
