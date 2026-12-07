@@ -557,3 +557,58 @@ def test_merge_traits_merges_extras_key_by_key():
     assert merged.extras == {"smartctl_info": {"b": 2}, "other": 1}
     # An empty overlay (e.g. a timed-out read) keeps what was there.
     assert _merge_traits(merged, DriveTraits()).extras == merged.extras
+
+
+# ---------------------------------------------------------------------------
+# Hot-plug: a change in /sys/block brings the next scan forward
+# ---------------------------------------------------------------------------
+
+def _sysfs_watch(monkeypatch, *listings):
+    """A collector whose /sys/block reads return listings in turn."""
+    from drives.collector import drive_collector
+    reads = iter(listings)
+    monkeypatch.setattr(drive_collector, "_disks_in_sysfs", lambda: next(reads))
+    collector = _make_collector()
+    collector._scan_due = 1000.0
+    return collector
+
+
+def test_a_disk_appearing_or_leaving_brings_the_scan_forward(monkeypatch):
+    from drives.collector.drive_collector import HOTPLUG_SETTLE
+    collector = _sysfs_watch(monkeypatch, frozenset({"sda", "sdb"}), frozenset({"sda"}),
+                             frozenset({"sda"}), frozenset({"sda", "sdc"}))
+    collector._watch_sysfs_disks(10)            # first read is the baseline
+    assert collector._scan_due == 1000.0
+    collector._watch_sysfs_disks(11)            # sdb pulled
+    assert collector._scan_due == 11 + HOTPLUG_SETTLE
+    collector._scan_due = 1000.0
+    collector._watch_sysfs_disks(12)            # no change
+    assert collector._scan_due == 1000.0
+    collector._watch_sysfs_disks(13)            # sdc plugged in
+    assert collector._scan_due == 13 + HOTPLUG_SETTLE
+
+
+def test_changes_in_a_burst_settle_into_one_scan(monkeypatch):
+    from drives.collector.drive_collector import HOTPLUG_SETTLE
+    collector = _sysfs_watch(monkeypatch, frozenset({"sda", "sdb", "sdc"}),
+                             frozenset({"sda", "sdc"}), frozenset({"sda"}))
+    for now in (10, 11, 12):
+        collector._watch_sysfs_disks(now)
+    assert collector._scan_due == 12 + HOTPLUG_SETTLE
+
+
+def test_an_unreadable_sys_block_changes_nothing(monkeypatch):
+    collector = _sysfs_watch(monkeypatch, frozenset({"sda"}), None, frozenset({"sda"}))
+    for now in (10, 11, 12):
+        collector._watch_sysfs_disks(now)
+    assert collector._scan_due == 1000.0
+
+
+def test_only_disks_are_listed_from_sys_block(monkeypatch, tmp_path):
+    from drives.collector import drive_collector
+    for name, disk in (("sda", True), ("nvme0n1", True), ("loop0", False), ("dm-0", False)):
+        (tmp_path / name).mkdir()
+        if disk:
+            (tmp_path / name / "device").mkdir()
+    monkeypatch.setattr(drive_collector, "_SYS_BLOCK", str(tmp_path))
+    assert drive_collector._disks_in_sysfs() == {"sda", "nvme0n1"}

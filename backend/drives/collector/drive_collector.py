@@ -42,12 +42,18 @@ Discovery is split from steady-state polling:
   - A failed scan (a scan probe raising or returning None) skips reconciliation,
     so it can't be mistaken for every drive having been removed.
   - Gone drives (GUIDs absent from the scan) are removed from the registry.
+  - Hot-plug: every tick lists the disks in /sys/block, and a change brings
+    the next scan forward to HOTPLUG_SETTLE seconds later, so a drive pulled or
+    plugged in shows (and alerts) within seconds rather than at the next
+    scheduled scan. Disks behind a RAID controller that doesn't expose them
+    to the kernel never show there; those still wait for the scan.
 """
 
 import importlib
 import json
 import logging
 import math
+import os
 import threading
 import time
 import uuid
@@ -77,6 +83,14 @@ _GUID_NAMESPACE = uuid.UUID("d1a3ec4f-8b2a-4c5e-9f7d-6e8a2b1c3d4e")
 # How often the background loop wakes to check for due channels.
 _TICK_INTERVAL = 1.0
 
+# Where the kernel lists block devices; a disk's entry has a "device" link,
+# virtual ones (loop, dm, md, zram) don't.
+_SYS_BLOCK = "/sys/block"
+# After /sys/block changes, how long to wait before scanning: a disk that just
+# appeared may not answer smartctl yet, and a pull of several drives settles
+# into one scan.
+HOTPLUG_SETTLE = 3.0
+
 # How often to check whether history pruning is due.
 _PRUNE_INTERVAL = 86400
 
@@ -86,6 +100,14 @@ _ROLLUP_INTERVAL = 60
 # vitals row that is still being recorded when the minute ends isn't left out.
 _ROLLUP_GRACE = 60
 
+
+
+def _disks_in_sysfs() -> frozenset[str] | None:
+    """Kernel names of the disks in /sys/block, or None if it can't be read."""
+    try:
+        return frozenset(n for n in os.listdir(_SYS_BLOCK) if os.path.exists(os.path.join(_SYS_BLOCK, n, "device")))
+    except OSError:
+        return None
 
 
 def _floor_to_half_hour(dt: datetime) -> datetime:
@@ -254,6 +276,8 @@ class Collector:
         self._latest_snapshots: dict[str, dict] = {}
         self._phase_fractions: dict[str, float] = {}
         self._scan_due: float = time.time()
+        # The disks /sys/block listed on the last tick; None until first read.
+        self._sysfs_disks: frozenset[str] | None = None
         # Initialized lazily on the first tick, from db.get_last_pruned_at() — db.init()
         # hasn't necessarily run yet at construction time.
         self._prune_due: float | None = None
@@ -459,6 +483,7 @@ class Collector:
     def _do_tick(self) -> list[Future]:
         now = time.time()
 
+        self._watch_sysfs_disks(now)
         if now >= self._scan_due:
             with ProbeTimeout(self._probe_timeout):
                 scanned = self._run_scan(now)
@@ -505,6 +530,20 @@ class Collector:
                 if future is not None:
                     futures.append(future)
         return futures
+
+    def _watch_sysfs_disks(self, now: float) -> None:
+        """Bring the next scan forward when a disk appears in or leaves /sys/block.
+        Each further change restarts the settle time, so a burst gives one scan."""
+        disks = _disks_in_sysfs()
+        if disks is None:
+            return
+        previous, self._sysfs_disks = self._sysfs_disks, disks
+        if previous is None or disks == previous:
+            return
+        added, removed = sorted(disks - previous), sorted(previous - disks)
+        logger.info("disks changed in sysfs (added %s, removed %s): scanning in %gs",
+                    ", ".join(added) or "none", ", ".join(removed) or "none", HOTPLUG_SETTLE)
+        self._scan_due = now + HOTPLUG_SETTLE
 
     def _maybe_run_channel(self, state: DriveState, channel: str, now: float) -> Future | None:
         """Submit a drive's channel for execution if due, or return its in-flight future.
