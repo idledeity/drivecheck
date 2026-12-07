@@ -115,7 +115,8 @@ class SmartSelfTestOperation(OperationBase):
     @classmethod
     def supports(cls, context: DriveContext) -> bool:
         reader = reader_for(context.traits.drive_type)
-        return reader is not None and cls.test_type in reader.test_types
+        return (reader is not None and cls.test_type in reader.test_types
+                and reader.drive_offers(context.smart_capabilities, cls.test_type))
 
     @classmethod
     def estimate(cls, context: DriveContext, params: dict, facts: DriveFacts) -> Estimate | None:

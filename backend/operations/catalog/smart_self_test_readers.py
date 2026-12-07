@@ -54,6 +54,11 @@ class SelfTestReader(ABC):
     # the operation reads `smartctl -l selftest` for percent_from_text().
     progress_in_text = False
 
+    def drive_offers(self, capabilities: dict | None, test_type: SelfTestType) -> bool:
+        """Whether the drive itself says it can run test_type, from its
+        DriveContext.smart_capabilities. True when it doesn't say."""
+        return True
+
     def percent_from_text(self, text: str) -> float | None:
         """Percent complete of a running test, from `smartctl -l selftest` text."""
         return None
@@ -106,8 +111,23 @@ _ATA_TYPE_CODES = {SelfTestType.SHORT: (1, 129), SelfTestType.LONG: (2, 130), Se
 _ATA_IN_PROGRESS = 0xF
 
 
+# The ata_smart_data.capabilities flag that says whether a drive has each test
+# type. Conveyance is optional: e.g. HGST/WD Ultrastars (and drives built on
+# them) answer a conveyance start with "Conveyance Self-test functions not supported".
+_ATA_CAPABILITY_FLAGS = {
+    SelfTestType.SHORT: "self_tests_supported",
+    SelfTestType.LONG: "self_tests_supported",
+    SelfTestType.CONVEYANCE: "conveyance_self_test_supported",
+}
+
+
 class AtaReader(SelfTestReader):
     test_types = frozenset({SelfTestType.SHORT, SelfTestType.LONG, SelfTestType.CONVEYANCE})
+
+    def drive_offers(self, capabilities: dict | None, test_type: SelfTestType) -> bool:
+        # Only a flag the drive reports as false rules a test out: one not read
+        # yet, or not in the report, is left for the drive to answer.
+        return (capabilities or {}).get(_ATA_CAPABILITY_FLAGS[test_type]) is not False
 
     def reports_status(self, data: dict) -> bool:
         return "status" in data.get("ata_smart_data", {}).get("self_test", {})

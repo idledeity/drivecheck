@@ -522,6 +522,21 @@ def test_a_restart_carries_on_from_the_saved_snapshot_without_reading(monkeypatc
     assert reads.full == 1  # only the one before the restart
 
 
+def test_a_full_read_s_smart_capabilities_reach_the_context_and_survive_a_restart(monkeypatch):
+    from drives.collector import drive_collector
+    monkeypatch.setattr(drive_collector, "resolve_block_device", lambda _serial: None)
+    capabilities = {"self_tests_supported": True, "conveyance_self_test_supported": False}
+    before = _collector_with_drive(monkeypatch, full_read=lambda _d, _a: {**_SAS_DATA, "ata_smart_data": {"capabilities": capabilities}})
+    saved = before.capture_smart("g1")
+    assert before._drive_states["g1"].context.smart_capabilities == capabilities
+
+    after = _make_collector()
+    descriptor = DriveDescriptor("/dev/sdz", "scsi", "/dev/sdz")
+    now = _epoch(saved["captured_at"]) + 60
+    after._register_drive("g1", descriptor, DriveTraits(drive_type=DriveType.SAS), [descriptor], set(), now)
+    assert after._drive_states["g1"].context.smart_capabilities == capabilities
+
+
 def test_a_drive_with_no_saved_snapshot_is_read_at_once(monkeypatch):
     from drives.collector import drive_collector
     monkeypatch.setattr(drive_collector, "resolve_block_device", lambda _serial: None)

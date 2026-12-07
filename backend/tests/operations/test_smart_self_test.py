@@ -113,6 +113,31 @@ def test_supported_tests_follow_the_drive_interface(drive_type, short_long, conv
     assert SmartSelfTestConveyanceOperation.supports(context) is conveyance
 
 
+# ata_smart_data.capabilities as smartctl 7.4 reported it for a WDC WD120EDBZ
+# and an Ultrastar DC HC520, which have no conveyance test.
+NO_CONVEYANCE_CAPABILITIES = {
+    "values": [91, 3], "exec_offline_immediate_supported": True, "offline_is_aborted_upon_new_cmd": False,
+    "offline_surface_scan_supported": True, "self_tests_supported": True,
+    "conveyance_self_test_supported": False, "selective_self_test_supported": True,
+    "attribute_autosave_enabled": True, "error_logging_supported": True, "gp_logging_supported": True,
+}
+
+
+def test_conveyance_is_not_offered_to_an_ata_drive_that_says_it_lacks_it():
+    context = _context(DriveType.HDD)
+    context.smart_capabilities = NO_CONVEYANCE_CAPABILITIES
+    assert SmartSelfTestShortOperation.supports(context)
+    assert SmartSelfTestLongOperation.supports(context)
+    assert not SmartSelfTestConveyanceOperation.supports(context)
+
+
+def test_an_ata_drive_saying_it_has_no_self_tests_gets_none():
+    context = _context(DriveType.HDD)
+    context.smart_capabilities = {"self_tests_supported": False, "conveyance_self_test_supported": False}
+    assert not SmartSelfTestShortOperation.supports(context)
+    assert not SmartSelfTestLongOperation.supports(context)
+
+
 def test_drives_without_self_test_support_get_none():
     unsupported = [t for t in DriveType if t not in (DriveType.HDD, DriveType.SSD, DriveType.SAS, DriveType.NVME)]
     for drive_type in unsupported:

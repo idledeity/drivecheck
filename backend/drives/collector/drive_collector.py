@@ -218,6 +218,15 @@ def _assign_guid(traits: DriveTraits, descriptor: DriveDescriptor) -> str:
     return str(uuid.uuid5(_GUID_NAMESPACE, key))
 
 
+def _note_capabilities(state: DriveState) -> None:
+    """Keep what the drive's latest full read says its SMART firmware can do on
+    its context, for operations' supports() (e.g. a conveyance self-test). A read
+    without it (an attribute read, a timeout) leaves the last known in place."""
+    capabilities = state.snapshot.extras.get("smartctl", {}).get("ata_smart_data", {}).get("capabilities")
+    if capabilities is not None:
+        state.context.smart_capabilities = capabilities
+
+
 def _merge_traits(base: DriveTraits, overlay: DriveTraits) -> DriveTraits:
     """Merge overlay onto base, overlay's non-None fields taking precedence.
 
@@ -683,6 +692,7 @@ class Collector:
                 snapshot.telemetry.signals = replace(snapshot.telemetry.signals, **missing)
                 snapshot.health = score_health(snapshot.telemetry.signals, snapshot.extras, at, history)
             state.snapshot = snapshot
+            _note_capabilities(state)
             sched = self._schedules.get(guid)
             if sched is not None:
                 for channel in ("telemetry", "snapshot") if full else ("telemetry",):
@@ -1015,6 +1025,7 @@ class Collector:
         snapshot.health = score_health(signals, snapshot.extras, captured_at,
                                        signal_history([guid], captured_at)[guid])
         state.snapshot = snapshot
+        _note_capabilities(state)
         self._latest_snapshots[guid] = {
             "snapshot_id": row["id"], "captured_at": row["captured_at"], "signals": asdict(signals),
         }

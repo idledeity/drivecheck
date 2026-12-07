@@ -70,6 +70,16 @@ def test_initial_scan_skips_conveyance_where_the_drive_has_none(operations, driv
     ]
 
 
+def test_initial_scan_skips_conveyance_on_an_ata_drive_that_says_it_lacks_it(operations):
+    context = _drive(DriveType.HDD)
+    context.smart_capabilities = {"self_tests_supported": True, "conveyance_self_test_supported": False}
+    assert _steps(_plan(InitialScanRecipe, context, operations)) == [
+        ("smart_self_test_short", True),
+        ("smart_self_test_conveyance", False),
+        ("smart_self_test_long", True),
+    ]
+
+
 def test_initial_scan_adds_no_checks_by_default(operations):
     planned = _plan(InitialScanRecipe, _drive(), operations)
     assert all(p.step.check is None for p in planned)

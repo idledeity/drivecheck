@@ -78,6 +78,10 @@ class DriveContext:
     # talks to — for NVMe that is the controller (/dev/nvme0), and behind a
     # MegaRAID HBA it is /dev/bus/N. None if no block device matched.
     block_device: str | None = None
+    # What the drive's SMART firmware says it can do, from its latest full read
+    # (ATA: smartctl's ata_smart_data.capabilities, e.g. conveyance_self_test_supported).
+    # Raw, as read; None until a full read has one (SAS/NVMe never do).
+    smart_capabilities: dict | None = None
 
     @property
     def block_device_path(self) -> str | None:
