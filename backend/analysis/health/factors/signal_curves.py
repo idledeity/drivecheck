@@ -2,7 +2,8 @@
 analysis.health.factors.signal_curves — Counts and readings judged by a curve:
 media errors, age and wear, heat and the link. A cycle count the drive rates
 itself (SAS) is judged against that rating instead, and NVMe's percentage of
-rated endurance used likewise.
+rated endurance used likewise. Power-on hours count those a reset of the
+drive's counter took away (DCSignals.reset_hours) as well.
 """
 
 from dataclasses import dataclass
@@ -62,8 +63,13 @@ class SignalCurves:
             value = getattr(facts.signals, key)
             if value is None:
                 continue
+            text = f"{value:,}{f.unit}"
+            if key == "power_on_hours" and facts.signals.reset_hours:
+                # Aged by the hours the counter lost too: at least this many.
+                value += facts.signals.reset_hours
+                text = f"≥{value:,}{f.unit} (counter reset; reads {facts.signals.power_on_hours:,}{f.unit})"
             factors.append(Factor(key=key, kind=f.kind, label=f.label, signal=key,
-                                  value=f"{value:,}{f.unit}", standalone=f.curve(value), weight=f.weight))
+                                  value=text, standalone=f.curve(value), weight=f.weight))
         return factors + list(rated.values())
 
     def signal_curves(self) -> dict[str, Curve]:

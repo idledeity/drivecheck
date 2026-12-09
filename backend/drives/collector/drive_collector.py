@@ -67,6 +67,7 @@ from database import db
 from notifications import sources as notify
 from analysis.descriptor_rank import score_descriptor
 from analysis.health import score_health
+from analysis.self_tests import hours_before_reset
 from analysis.stored_facts import signal_history
 from drives.tools.timeout import ProbeTimeout
 from drives.drive_models import (
@@ -693,6 +694,11 @@ class Collector:
         # Scored here, after the whole chain, not by a probe: probes report facts,
         # and the last probe has final authority over every signal health is judged on.
         guid = state.context.guid
+        # Hours lost to a counter reset, from the self-test entries kept so far
+        # and this read's own log (kept only once the read is saved).
+        signals = snapshot.telemetry.signals
+        entries = db.get_self_tests([guid])[guid] + (snapshot.extras.get("self_tests") or [])
+        snapshot.telemetry.signals = replace(signals, reset_hours=hours_before_reset(entries, signals.power_on_hours))
         at = snapshot.telemetry.last_polled_at or clock.now()
         history = signal_history([guid], at)[guid]
         snapshot.health = score_health(snapshot.telemetry.signals, snapshot.extras, at, history)

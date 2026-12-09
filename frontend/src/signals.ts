@@ -60,6 +60,20 @@ export function formatSignal(key: string, value: SignalRaw): string {
   return SIGNALS[key] ? SIGNALS[key].format(value) : String(value)
 }
 
+/** A drive's age in power-on hours as scored: what the drive reads, plus
+ *  any hours a reset of its counter took away (then a lower bound). */
+export function estimatedPowerOn(drive: { power_on_hours: number | null, reset_hours?: number | null }):
+    { value: number | null, atLeast: boolean, title?: string } {
+  const { power_on_hours: poh, reset_hours: lost } = drive
+  if (poh === null || !lost) return { value: poh, atLeast: false }
+  return {
+    value: poh + lost, atLeast: true,
+    title: `The drive reads ${poh.toLocaleString()} h, but its self-test log has a test at ` +
+           `${lost.toLocaleString()} h: its counter was reset, so it has run at least ` +
+           `${(poh + lost).toLocaleString()} h.`,
+  }
+}
+
 // Class names for a severity; pair with the base "sig-value" class (signals.css).
 export function severityClass(flag: string | null | undefined): string {
   return flag === "crit" ? "sig-crit" : flag === "warn" ? "sig-warn" : ""

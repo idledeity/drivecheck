@@ -6,12 +6,15 @@ import "./signals.css"
 // its backend severity flag. Use this anywhere a signal value is displayed so
 // the colour and format can't drift between views. className carries the
 // view's own typography (size, weight, base colour); severity overrides colour.
-export default function SignalValue({ signal, value, flag, className }: {
+// atLeast marks a lower bound ("≥"); title explains it on hover.
+export default function SignalValue({ signal, value, flag, className, atLeast = false, title }: {
   signal: string
   value: SignalRaw
   flag?: string | null
   className?: string
+  atLeast?: boolean
+  title?: string
 }) {
   const cls = ["sig-value", className, severityClass(flag)].filter(Boolean).join(" ")
-  return <span className={cls}>{formatSignal(signal, value)}</span>
+  return <span className={cls} title={title}>{atLeast ? "≥" : ""}{formatSignal(signal, value)}</span>
 }

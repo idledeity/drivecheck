@@ -649,3 +649,17 @@ def test_vitals_rows_are_buffered_and_written_together(monkeypatch):
     assert batches == [3, 0]                # an empty buffer writes nothing (record_vitals_many returns early)
     with db._connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM drive_vitals").fetchone()[0] == 3
+
+
+def test_a_reset_power_on_counter_is_found_from_kept_self_tests(monkeypatch):
+    # The drive now reads few hours, but DriveCheck kept a test logged at far more.
+    data = json.loads(json.dumps(_SAS_DATA))
+    data["power_on_time"] = {"hours": 100}
+    data["smart_status"] = {"passed": True}
+    collector = _collector_with_drive(monkeypatch, full_read=lambda _d, _a: data)
+    db.record_self_tests("g1", "2026-01-01T00:00:00+00:00", [{
+        "protocol": "scsi", "type_code": 2, "type": "Background long", "result_code": 0, "result": "Completed",
+        "drive_report": "ok", "power_on_hours": 60141, "lba_first_failure": None, "hours_saturated": False}])
+    snapshot = collector._run_telemetry(collector._drive_states["g1"], 0)
+    assert snapshot.telemetry.signals.reset_hours == 60141
+    assert next(f for f in snapshot.health.factors if f["key"] == "power_on_hours")["value"].startswith("≥60,241 h")

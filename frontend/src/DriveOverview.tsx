@@ -1,6 +1,6 @@
 import { IconInfoCircle } from "@tabler/icons-react"
 import type { Drive } from "./types"
-import { signalLabel } from "./signals"
+import { estimatedPowerOn, signalLabel } from "./signals"
 import SignalValue from "./SignalValue"
 import { DriveChipHeader } from "./DriveChip"
 import AsOf from "./AsOf"
@@ -29,7 +29,7 @@ export default function DriveOverview({ drive, header = true }: { drive: Drive; 
 
       <div className="hov-stats">
         <HealthStat drive={drive} signal="temp" value={liveTemp} liveAt={drive.vitals.temp !== null ? drive.vitals.captured_at : null} />
-        <HealthStat drive={drive} signal="power_on_hours" value={drive.power_on_hours} />
+        <HealthStat drive={drive} signal="power_on_hours" {...estimatedPowerOn(drive)} />
       </div>
 
       <p className="hov-asof">
@@ -73,10 +73,13 @@ function scoreColorCls(status: string | null): string {
   return "score-unrated"
 }
 
-function HealthStat({ drive, signal, value, liveAt = null }: {
+function HealthStat({ drive, signal, value, liveAt = null, atLeast, title }: {
   drive: Drive
   signal: string
   value: number | null
+  /** A lower bound, explained by title (see estimatedPowerOn). */
+  atLeast?: boolean
+  title?: string
   /** For a live (vitals) value: when it was read, shown only once overdue. */
   liveAt?: string | null
 }) {
@@ -85,7 +88,8 @@ function HealthStat({ drive, signal, value, liveAt = null }: {
   return (
     <div className="hov-stat">
       <div className="hov-stat-label">{signalLabel(signal)}</div>
-      <SignalValue className="hov-stat-value" signal={signal} value={value} flag={drive.signal_flags?.[signal]} />
+      <SignalValue className="hov-stat-value" signal={signal} value={value} flag={drive.signal_flags?.[signal]}
+                   atLeast={atLeast} title={title} />
       {overdue && liveAt && <AsOf className="hov-stat-asof" at={liveAt} staleAfterS={drive.stale_after_s.vitals} />}
     </div>
   )

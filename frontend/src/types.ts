@@ -347,6 +347,10 @@ export type Drive = {
   rpm: number | null
   bus: string | null
   power_on_hours: number | null
+  /** Power-on hours a reset of the drive's counter took away (refurbished
+   *  drives): the most its self-test log recorded above power_on_hours. 0 when
+   *  nothing shows a reset. */
+  reset_hours: number | null
   temp: number | null
   reallocated: number | null
   pending: number | null

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_FOOTER_SIGNALS, SIGNALS, formatSignal, healthSeverity, severityClass, signalName } from './signals'
+import { DEFAULT_FOOTER_SIGNALS, SIGNALS, estimatedPowerOn, formatSignal, healthSeverity, severityClass, signalName } from './signals'
 
 describe('SIGNALS', () => {
   it('formats power_on_hours with locale-grouped thousands and a unit suffix', () => {
@@ -84,5 +84,19 @@ describe('DEFAULT_FOOTER_SIGNALS', () => {
         expect(SIGNALS).toHaveProperty(key)
       }
     }
+  })
+})
+
+describe('estimatedPowerOn', () => {
+  it('adds the hours a counter reset took away, as a lower bound', () => {
+    const est = estimatedPowerOn({ power_on_hours: 7168, reset_hours: 60141 })
+    expect(est.value).toBe(67309)
+    expect(est.atLeast).toBe(true)
+    expect(est.title).toContain('reads 7,168 h')
+  })
+
+  it('is the drive reading when nothing shows a reset', () => {
+    expect(estimatedPowerOn({ power_on_hours: 7168, reset_hours: 0 })).toEqual({ value: 7168, atLeast: false })
+    expect(estimatedPowerOn({ power_on_hours: null, reset_hours: null })).toEqual({ value: null, atLeast: false })
   })
 })

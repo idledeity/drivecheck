@@ -36,6 +36,7 @@ export function makeDrive(overrides: Partial<Drive> = {}): Drive {
     rpm: 7200,
     bus: 'SATA III',
     power_on_hours: 1000,
+    reset_hours: 0,
     temp: 35,
     reallocated: 0,
     pending: 0,

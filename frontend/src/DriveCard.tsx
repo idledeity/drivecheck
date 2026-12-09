@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { IconAlertOctagon, IconAlertTriangle, IconArrowDown, IconArrowUp, IconClock, IconLoader2, IconServer, IconStack2, IconTemperature } from "@tabler/icons-react"
 import type { Drive, Job } from "./types"
-import { SIGNALS, DEFAULT_FOOTER_SIGNALS } from "./signals"
+import { SIGNALS, DEFAULT_FOOTER_SIGNALS, estimatedPowerOn } from "./signals"
 import SignalValue from "./SignalValue"
 import { formatCapacity, formatDuration, formatRelativeTime, formatThroughput, jobResultText } from "./format"
 import AsOf from "./AsOf"
@@ -404,6 +404,7 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
                   signal={key}
                   value={drive[key as keyof Drive] as number | boolean | null}
                   flag={drive.signal_flags?.[key]}
+                  {...(key === "power_on_hours" ? estimatedPowerOn(drive) : {})}
                 />
               </div>
             )

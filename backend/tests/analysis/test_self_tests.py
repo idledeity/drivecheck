@@ -1,4 +1,5 @@
 from analysis.self_tests import build_self_tests as _build
+from analysis.self_tests import hours_before_reset
 
 READ = "2026-03-01T00:00:00"
 RECENT = {"short": 168, "long": 1000}
@@ -112,3 +113,26 @@ def test_a_saturated_scsi_entry_older_than_drivecheck_has_no_age():
     assert view["latest"]["short"]["age_hours"] is None
     assert view["latest"]["short"]["recent"] is None
     assert view["hours_reset"] is False
+
+
+def test_hours_before_reset_is_the_highest_entry_above_the_drives_hours():
+    # A refurbished ST6000NM0034: tests up to 60,141 h, then the counter zeroed.
+    rows = [_row(7167, protocol="scsi"), _row(60141, protocol="scsi"), _row(59975, protocol="scsi")]
+    assert hours_before_reset(rows, 7168) == 60141
+
+
+def test_hours_before_reset_ignores_entries_without_a_known_hour():
+    rows = [{**_row(65535, protocol="scsi"), "hours_source": "unknown"},
+            {**_row(65535, protocol="scsi"), "hours_saturated": True}]
+    assert hours_before_reset(rows, 7168) == 0
+
+
+def test_hours_before_reset_none_and_zero():
+    assert hours_before_reset([_row(900)], 1000) == 0
+    assert hours_before_reset([], 1000) == 0
+    assert hours_before_reset([_row(900)], None) is None
+
+
+def test_hours_before_reset_unwraps_ata_hours_first():
+    # Past 65,535 h an ATA log keeps the low 16 bits: 4,464 is 70,000, not a reset.
+    assert hours_before_reset([_row(70000 - 65536)], 70100) == 0

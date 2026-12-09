@@ -347,6 +347,8 @@ def drives():
             "rpm": traits.rpm,
             "bus": traits.bus,
             "power_on_hours": signals.power_on_hours,
+            # Hours a reset of the drive's counter took away (DCSignals.reset_hours).
+            "reset_hours": signals.reset_hours,
             "temp": signals.temp,
             "reallocated": signals.reallocated,
             "pending": signals.pending,

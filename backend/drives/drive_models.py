@@ -240,6 +240,12 @@ class DCSignals:
     link_errors: int         | None = None
     data_written: int        | None = None
     data_read: int           | None = None
+    # Power-on hours a reset of the drive's counter took away (refurbished
+    # drives are often zeroed): the most its self-test log recorded above
+    # power_on_hours. 0 when nothing shows a reset; None without power_on_hours.
+    # Not from the probes: the collector works it out from every self-test
+    # entry DriveCheck has kept (analysis.self_tests.hours_before_reset).
+    reset_hours: int         | None = None
 
 
 # ---------------------------------------------------------------------------

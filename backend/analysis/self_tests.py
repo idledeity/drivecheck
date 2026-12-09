@@ -118,6 +118,24 @@ def build_self_tests(rows: list[dict], current_poh: int | None, recent: dict[str
             "log_seen_at": log_seen_at, "log_missing": log_missing}
 
 
+def hours_before_reset(entries: list[dict], current_poh: int | None) -> int | None:
+    """The most power-on hours any self-test entry ran at above current_poh,
+    or 0 if none did: the drive's counter went back (reset, as refurbishers
+    do) and lost at least that many hours. entries are drive_self_tests rows
+    or observed_self_tests entries; ones without a known hour (stamped 65535,
+    or undated) are left out. None without current_poh.
+
+    The log isn't reset with the counter, so its old entries are the only
+    record left of the hours before. It's a lower bound: the drive may have
+    run on for a while after its last test before the reset."""
+    if current_poh is None:
+        return None
+    return max((hours for e in entries
+                if not e.get("hours_saturated") and e.get("hours_source") != "unknown"
+                and (hours := _unwrap(e["protocol"], e["power_on_hours"], current_poh)) > current_poh),
+               default=0)
+
+
 def _unwrap(protocol: str, hours: int, current_poh: int | None) -> int:
     """ATA wraps (see unwrap_ata_hours). SCSI saturates at 65535 instead, which
     db.record_self_tests has already replaced with the hours it was seen at."""

@@ -4,7 +4,7 @@ import pytest
 
 from analysis.health import DEFAULT_SCORER, active_scorer, health_thresholds, score_health, score_signals
 from analysis.health.combiners.worst_first import WorstFirst
-from analysis.health.factors.signal_curves import SIGNAL_FACTORS
+from analysis.health.factors.signal_curves import SIGNAL_FACTORS, SignalCurves
 from analysis.health.model import STATUSES, Combined, Factor, HealthFacts
 from analysis.health.scorer import Scorer
 from drives.drive_models import DCSignals
@@ -324,3 +324,12 @@ def test_a_drive_with_an_old_bad_patch_since_rewritten_is_degraded_not_failing()
                "reallocated": [(_days_ago(40), 5.0), (_days_ago(2), 7.0)]}
     health = score_health(_ok(uncorrected=7, reallocated=7, pending=0, power_on_hours=54_052), at=_AT, history=history)
     assert health.health_status == "Degraded" and 55 <= health.health_pct <= 65
+
+
+def test_power_on_hours_count_the_hours_a_counter_reset_took_away():
+    reset = score_health(_ok(power_on_hours=7168, reset_hours=60141))
+    poh = _factor(reset, "power_on_hours")
+    assert poh["value"] == "≥67,309 h (counter reset; reads 7,168 h)"
+    assert poh["standalone"] == _factor(score_health(_ok(power_on_hours=67309)), "power_on_hours")["standalone"]
+    no_reset = SignalCurves().evaluate(HealthFacts(signals=_ok(power_on_hours=7168, reset_hours=0)))
+    assert next(f for f in no_reset if f.key == "power_on_hours").value == "7,168 h"

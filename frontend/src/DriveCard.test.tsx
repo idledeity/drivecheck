@@ -288,6 +288,12 @@ describe('footer signals', () => {
     expect(screen.getByText('Pending')).toBeInTheDocument()
   })
 
+  it('shows power-on hours with those a counter reset took away, as a lower bound', () => {
+    renderCard({ drive: makeDrive({ drive_type: 'SAS', power_on_hours: 7168, reset_hours: 60141 }) })
+    const value = screen.getByText('≥67,309h')
+    expect(value).toHaveAttribute('title', expect.stringContaining('counter was reset'))
+  })
+
   it('renders the SAS signal set (pending, no CRC or load/unload) for SAS drives', () => {
     renderCard({ drive: makeDrive({ drive_type: 'SAS', load_unload_cycles: 99, pending: 108 }) })
     expect(screen.getByText('Pending')).toBeInTheDocument()   // background-scan errors not yet reassigned
