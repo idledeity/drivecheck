@@ -26,9 +26,10 @@ collector:
   telemetry_probes:
     - drives.collector.probes.telemetry.smartctl_telemetry
   vitals_probes:
-    - drives.collector.probes.vitals.hwmon_temp
-    - drives.collector.probes.vitals.smartctl_vitals
     - drives.collector.probes.vitals.sysfs_io
+    - drives.collector.probes.vitals.hwmon_temp
+    - drives.collector.probes.vitals.scsi_temp
+    - drives.collector.probes.vitals.smartctl_vitals
     - drives.collector.probes.vitals.mount_status
   custom_probes_dir: custom_probes
   # true lets the Settings UI create, upload, edit and delete custom probes.

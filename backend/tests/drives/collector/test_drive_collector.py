@@ -439,6 +439,19 @@ def test_vitals_mark_a_drive_busy_only_when_it_did_io(monkeypatch):
     assert collector._last_io_at["g1"] == 1010.0
 
 
+def test_vitals_after_chain_hooks_run_once_every_probe_has(monkeypatch):
+    collector, _ = _tiered(monkeypatch)
+    order = []
+    def probe(name, hook=False):
+        p = SimpleNamespace(run=lambda v, _s: order.append(f"{name}.run") or v)
+        if hook:
+            p.after_chain = lambda v, _s: order.append(f"{name}.after_chain") or v
+        return p
+    collector._vitals_probes = [probe("io", hook=True), probe("temp")]
+    collector._run_vitals(collector._drive_states["g1"], 1000.0)
+    assert order == ["io.run", "temp.run", "io.after_chain"]
+
+
 def test_an_attribute_read_keeps_the_last_full_read_s_self_test_log(monkeypatch):
     collector, reads = _tiered(monkeypatch)
     state = collector._drive_states["g1"]

@@ -127,6 +127,12 @@ def attributes_only(device_name: str, access_type: str) -> dict:
     return run_smartctl("-A", "-d", access_type, device_name)
 
 
+def sct_temperature(device_name: str, access_type: str) -> dict:
+    """smartctl -l scttempsts: an ATA drive's SCT status (current temperature
+    and the power cycle's max) and nothing else."""
+    return run_smartctl("-l", "scttempsts", "-d", access_type, device_name)
+
+
 def _run_smartctl_action(*args) -> SmartctlResult:
     """Invoke smartctl without -j and return success plus cleaned human-readable output.
 

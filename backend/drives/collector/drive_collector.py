@@ -210,12 +210,14 @@ cfg.register("collector.telemetry_probes",
 )
 cfg.register("collector.vitals_probes",
     default=[
-        "drives.collector.probes.vitals.hwmon_temp",
-        "drives.collector.probes.vitals.smartctl_vitals",
         "drives.collector.probes.vitals.sysfs_io",
+        "drives.collector.probes.vitals.hwmon_temp",
+        "drives.collector.probes.vitals.scsi_temp",
+        "drives.collector.probes.vitals.smartctl_vitals",
         "drives.collector.probes.vitals.mount_status",
     ], type="module_list", label="Vitals probes",
-    section="Collector", description="Dotted-path probe modules run each vitals poll, chained in order.",
+    section="Collector", description="Dotted-path probe modules run each vitals poll, chained in order. "
+                "Keep sysfs_io first: I/O from probes ahead of it counts as the drive's own activity.",
     restart_required=True,
 )
 
@@ -818,6 +820,12 @@ class Collector:
         vitals = DriveVitals(captured_at=clock.now())
         for probe in self._vitals_probes:
             vitals = probe.run(vitals, state)
+        # Optional second pass, once every probe has run (sysfs_io uses it to
+        # leave this tick's own probe I/O out of the next tick's rates).
+        for probe in self._vitals_probes:
+            after_chain = getattr(probe, "after_chain", None)
+            if after_chain is not None:
+                vitals = after_chain(vitals, state)
         # Built in, not a configurable probe: destructive-operation safety and
         # the drive card's array warnings read it (analysis.storage_membership).
         block_device = state.context.block_device

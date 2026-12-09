@@ -190,8 +190,12 @@ activity or job execution.
   60s; 0 = ungated); otherwise it stays due until the drive is busy. A drive
   vitals can't measure I/O on counts as busy. A full read (scheduled, a job's
   capture, the Probe button / `/api/drives/refresh`) pushes both channels out.
-  SMART passthrough does not show up in `/sys/class/block/*/stat`, so our own
-  reads never make a drive look busy. On restart each drive's latest raw
+  On older kernels (bitbunker's 5.15) SMART passthrough *is* counted in
+  `/sys/class/block/*/stat` (6.x stops counting it by default): vitals' own
+  temperature reads showed every idle SAS drive ~5% busy and always "did I/O",
+  so the gate never held a read back (found 2026-12-09). `sysfs_io` now runs
+  first in the chain and its `after_chain` hook re-reads the counters after
+  the other probes, so the next tick measures from past them. On restart each drive's latest raw
   snapshot is restored as its live state (`_restore_snapshot`), so a restart
   reads nothing until the full read falls due. Never add frequent smartctl
   polling of idle drives.
@@ -352,19 +356,34 @@ through `telemetry_probes` (loaded from config) in order; the result becomes
 
 ### Vitals probes
 Receive and return the full `DriveVitals`, chained in `vitals_probes` (config)
-order. Each probe checks what's already filled in and fills in what it can:
-- `drive_collector/probes/vitals/hwmon_temp.py` — runs first; if `/sys/block/<dev>/device/hwmon*`
-  exists (drivetemp bound), sets `temp`, `temp_source = "hwmon"`, and `extras`
-  (other `temp1_*` thresholds). No-op (returns `vitals` unchanged) if hwmon is
-  unavailable — true today for all native SAS drives (see Project Status).
-- `drive_collector/probes/vitals/smartctl_vitals.py` — only acts if `vitals.temp is None`; runs
-  `smartctl -A` and sets `temp`/`temp_source = "smartctl"` if it reports a
-  temperature.
-- `drive_collector/probes/vitals/sysfs_io.py` — reads `/sys/class/block/<dev>/stat` and sets `io`
+order. Each probe checks what's already filled in and fills in what it can.
+A probe may also define `after_chain(vitals, state)`, which the collector
+calls (in chain order) once every probe's `run` has finished.
+- `drive_collector/probes/vitals/sysfs_io.py` — runs first; reads `/sys/class/block/<dev>/stat` and sets `io`
   from the delta against the previous tick's reading, carried on
   `state.vitals.io_raw` (collector-internal, not exposed via the API). First
   reading for a drive leaves `io` at its zero default since there's no previous
-  sample yet.
+  sample yet. Its `after_chain` re-reads the counters after the temperature
+  probes, so their commands (counted as I/O on 5.15) never reach the rates or
+  the activity window. A probe placed ahead of it gets counted.
+- `drive_collector/probes/vitals/hwmon_temp.py` — if `/sys/block/<dev>/device/hwmon*`
+  exists (drivetemp bound), sets `temp`, `temp_source = "hwmon"`, and `extras`
+  (other `temp1_*` thresholds). No-op (returns `vitals` unchanged) if hwmon is
+  unavailable — true today for all native SAS drives (see Project Status).
+- `drive_collector/probes/vitals/scsi_temp.py` — only acts if `vitals.temp is None`,
+  for `-d scsi` drives at `/dev/sd*`: one LOG SENSE of the Temperature page
+  (0x0D) through the root-owned helper `/usr/local/sbin/drivecheck-scsi-temp`
+  (`scripts/install-scsi-temp.sh`; runs `sg_logs --page=0xd --maxlen=64 -xx
+  --readonly --raw`), `temp_source = "scsi_log"`. `smartctl -A` sends a SAS
+  drive ~14 commands for the same number (measured 2026-12-09). A helper sudo
+  refuses is asked again every 10 min (installing needs no restart); a drive
+  whose page gives no temperature is left to smartctl until restart. The
+  helper exists because sudoers can't limit `sg_logs` to reads: its `*`
+  matches spaces, so `/dev/sd*` would allow `--reset`.
+- `drive_collector/probes/vitals/smartctl_vitals.py` — only acts if `vitals.temp is None`.
+  ATA (`sat`/`ata`) drives: `smartctl -l scttempsts` (3 commands against
+  `-A`'s 4-6); a drive whose reply has no temperature (no SCT) gets `-A` from
+  then on. Others: `smartctl -A`. Sets `temp_source = "smartctl"`.
 - `drive_collector/probes/vitals/mount_status.py` — reads `/proc/mounts` and sets
   `state.attachment.is_mounted` (true if `block_device` or any of its
   partitions appears as a mount source). Side-effect on `attachment`, not
@@ -398,9 +417,10 @@ telemetry_probes:
   - drive_collector.probes.telemetry.smartctl_telemetry
 
 vitals_probes:
-  - drive_collector.probes.vitals.hwmon_temp
-  - drive_collector.probes.vitals.smartctl_vitals
   - drive_collector.probes.vitals.sysfs_io
+  - drive_collector.probes.vitals.hwmon_temp
+  - drive_collector.probes.vitals.scsi_temp
+  - drive_collector.probes.vitals.smartctl_vitals
   - drive_collector.probes.vitals.mount_status
 ```
 
@@ -605,7 +625,7 @@ Cheap, high-rate readings (temperature + disk IO activity) collected on the
 independent from the persisted-per-poll `DriveSnapshot`. Also written
 periodically to `drive_vitals`.
 - `temp` — best-available temperature in °C, or `None`
-- `temp_source` — `"hwmon"` | `"smartctl"` | `None`, indicating which probe
+- `temp_source` — `"hwmon"` | `"scsi_log"` | `"smartctl"` | `None`, indicating which probe
   supplied `temp`
 - `io` — `DriveIOActivity`: `read_iops`, `write_iops`, `read_bytes_per_sec`,
   `write_bytes_per_sec`, `busy_pct` — all rates computed from
@@ -615,8 +635,10 @@ periodically to `drive_vitals`.
   available
 - `captured_at` — timestamp of the last vitals reading
 - `io_raw` — collector-internal: this tick's raw `/sys/class/block/<dev>/stat`
-  reading (epoch seconds + 17-field list), read by `sysfs_io` on the *next* tick
-  via `state.vitals.io_raw` to compute `io`'s deltas. Not exposed via the API.
+  reading (epoch seconds + 17-field list), replaced by `sysfs_io.after_chain`
+  with one taken after the chain's other probes; read by `sysfs_io` on the
+  *next* tick via `state.vitals.io_raw` to compute `io`'s deltas. Not exposed
+  via the API.
 
 ### DriveState
 Live in-memory view. Mutated by the collector across discovery and each poll
@@ -1181,9 +1203,10 @@ collector:
   telemetry_probes:
     - drive_collector.probes.telemetry.smartctl_telemetry
   vitals_probes:
-    - drive_collector.probes.vitals.hwmon_temp
-    - drive_collector.probes.vitals.smartctl_vitals
     - drive_collector.probes.vitals.sysfs_io
+    - drive_collector.probes.vitals.hwmon_temp
+    - drive_collector.probes.vitals.scsi_temp
+    - drive_collector.probes.vitals.smartctl_vitals
     - drive_collector.probes.vitals.mount_status
 
 data:

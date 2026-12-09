@@ -5,16 +5,35 @@ Reads the 17-field diskstats line for a resolved block device and computes
 rates from the delta against the previous tick's reading (carried on
 state.vitals.io_raw). Pure sysfs read, no subprocess — cheap enough for the
 high-rate vitals channel.
+
+Counts only I/O that isn't DriveCheck's own vitals reads. Temperature probes
+send the drive commands (LOG SENSE, SMART reads) that the kernel counts like
+any other I/O: left in, an idle drive reads as ~5% busy and always "did
+I/O", so the activity window never holds back an attribute read. Two parts:
+  - run() measures before those probes: it's first in the default chain.
+    A probe placed ahead of it in collector.vitals_probes gets counted.
+  - after_chain() re-reads the counters once the whole chain has run, and
+    the next tick measures from there, past this tick's probes.
 """
 
 import logging
 from pathlib import Path
 
 from drives.drive_models import DriveIOActivity, DriveState, DriveVitals
+from system_utils import clock
 
 logger = logging.getLogger(__name__)
 
 _SECTOR_SIZE = 512  # bytes; diskstats sector counts are always in 512-byte units
+
+
+def _read_stat(block_device: str) -> list[int] | None:
+    try:
+        fields = Path(f"/sys/class/block/{block_device}/stat").read_text().split()
+    except OSError as e:
+        logger.warning("failed to read sysfs stat for %s: %s", block_device, e)
+        return None
+    return [int(f) for f in fields]
 
 
 def run(vitals: DriveVitals, state: DriveState) -> DriveVitals:
@@ -23,13 +42,9 @@ def run(vitals: DriveVitals, state: DriveState) -> DriveVitals:
     if block_device is None:
         return vitals
 
-    try:
-        fields = Path(f"/sys/class/block/{block_device}/stat").read_text().split()
-    except OSError as e:
-        logger.warning("failed to read sysfs stat for %s: %s", block_device, e)
+    raw = _read_stat(block_device)
+    if raw is None:
         return vitals
-
-    raw = [int(f) for f in fields]
     now = vitals.captured_at.timestamp()
     vitals.io_raw = (now, raw)
 
@@ -62,10 +77,21 @@ def run(vitals: DriveVitals, state: DriveState) -> DriveVitals:
     return vitals
 
 
+def after_chain(vitals: DriveVitals, state: DriveState) -> DriveVitals:
+    """Move the baseline the next tick measures from to now, past the I/O
+    the probes after run() sent the drive this tick."""
+    block_device = state.context.block_device
+    if block_device is None or vitals.io_raw is None:
+        return vitals
+    raw = _read_stat(block_device)
+    if raw is not None:
+        vitals.io_raw = (clock.now().timestamp(), raw)
+    return vitals
+
+
 if __name__ == "__main__":
     import time
     import uuid
-    from system_utils import clock
 
     from drives.collector.probes.scan.smartctl_scan import run as scan_drives
     from drives.collector.probes.traits.smartctl_traits import run as fetch_traits

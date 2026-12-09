@@ -162,7 +162,7 @@ export type DriveIOActivity = {
 
 export type DriveVitals = {
   temp: number | null
-  temp_source: "hwmon" | "smartctl" | null
+  temp_source: "hwmon" | "scsi_log" | "smartctl" | null
   captured_at: string | null
   io: DriveIOActivity
 }

@@ -300,7 +300,7 @@ class DriveIOActivity:
 class DriveVitals:
     """Cheap, high-rate readings: best-available temperature + IO activity."""
     temp: int | None = None
-    temp_source: str | None = None   # "hwmon" | "smartctl" | None
+    temp_source: str | None = None   # "hwmon" | "scsi_log" | "smartctl" | None
     io: DriveIOActivity = field(default_factory=DriveIOActivity)
     extras: dict = field(default_factory=dict)   # extra hwmon temp1_* thresholds, if any
     captured_at: datetime | None = None
