@@ -244,11 +244,32 @@ def _db_path() -> Path:
     return paths.data_dir() / "drivecheck.db"
 
 
+# An idle connection held open for the process's life. SQLite checkpoints the
+# WAL into the database and deletes it whenever the last connection closes, and
+# every _connection() closes: without this, each small write (a vitals row every
+# 10 s per drive) would create, fsync, checkpoint and delete the WAL, about five
+# fsyncs a row on what is often the OS's own SSD. Held open, the WAL stays and
+# is checkpointed every 1000 pages instead.
+_keeper: sqlite3.Connection | None = None
+
+
 @contextmanager
-def _connection():
+def _connection(durable: bool = False):
+    """A connection that commits on leaving the block.
+
+    By default the commit isn't synced: with WAL, NORMAL syncs at checkpoints,
+    not on every commit. That can't corrupt the database, but a power cut can
+    lose the last few seconds of commits, which is fine for readings the
+    drives will report again (vitals, signals, snapshots). durable=True syncs
+    the commit before returning, for what can't be read back from a drive: task
+    and batch state, what the user set, notifications. The WAL is append-only,
+    so a durable commit also makes every earlier commit durable (a task's
+    "before" snapshot is kept once the task that names it is).
+    """
     conn = sqlite3.connect(_db_path())
     try:
         conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute(f"PRAGMA synchronous = {'FULL' if durable else 'NORMAL'}")
         yield conn
         conn.commit()
     except Exception:
@@ -266,6 +287,12 @@ def init() -> None:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(_SCHEMA)
         _migrate(conn)
+    global _keeper
+    if _keeper is not None:   # init() again (tests): let the previous database go
+        _keeper.close()
+    _keeper = sqlite3.connect(_db_path(), check_same_thread=False)
+    # SQLite opens the files on first use: one read makes the connection count.
+    _keeper.execute("PRAGMA user_version").fetchone()
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -409,7 +436,7 @@ def upsert_drive_record(
 def set_drive_label(guid: str, label: str | None) -> None:
     """Persist a user-assigned label for a drive."""
     logger.info("setting label for drive %s: %r", guid, label)
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.execute("UPDATE drive_records SET label = ? WHERE guid = ?", (label, guid))
 
 
@@ -418,14 +445,14 @@ def set_drive_bay(guid: str, bay: str | None) -> None:
     or "Top row, 4"). Kept by GUID, which follows the serial, so it stays with
     the drive, not the slot: a moved drive keeps its old bay until re-entered."""
     logger.info("setting bay for drive %s: %r", guid, bay)
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.execute("UPDATE drive_records SET bay = ? WHERE guid = ?", (bay, guid))
 
 
 def set_drive_locked(guid: str, locked: bool) -> None:
     """Persist the locked state for a drive."""
     logger.info("setting locked for drive %s: %s", guid, locked)
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.execute("UPDATE drive_records SET locked = ? WHERE guid = ?", (int(locked), guid))
 
 
@@ -1019,7 +1046,7 @@ def record_job(job: Job, reattach_data: dict | None = None) -> None:
     the job reaches a terminal state.
     """
     logger.debug("recording job %s: %s (%s)", job.id[:8], job.operation, job.status.value)
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO jobs (
@@ -1053,7 +1080,7 @@ def record_job(job: Job, reattach_data: dict | None = None) -> None:
 def record_batch(batch: Batch) -> None:
     """Persist a batch row. Written once, when the recipe is started."""
     logger.debug("recording batch %s: %s", batch.id[:8], batch.recipe)
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO batches (id, drive_guid, recipe, params_json, stop_on_failure, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",
@@ -1114,7 +1141,7 @@ def set_queue_positions(positions: dict[str, int | None]) -> None:
     """Update queued jobs' run order without rewriting the rest of their rows."""
     if not positions:
         return
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.executemany(
             "UPDATE jobs SET queue_position = ? WHERE id = ?",
             [(pos, job_id) for job_id, pos in positions.items()],
@@ -1191,7 +1218,7 @@ def get_jobs_without_summary_log() -> list[sqlite3.Row]:
 
 def set_job_summary_log_if_missing(job_id: str, summary_log: str) -> bool:
     """Store a summary for a job that has none; False if it already had one."""
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         return conn.execute(
             "UPDATE jobs SET summary_log = ? WHERE id = ? AND summary_log IS NULL", (summary_log, job_id)
         ).rowcount == 1
@@ -1228,7 +1255,7 @@ def record_notification(event, created_at: str, channel_ids: list[str],
     """Store an event as a notification row, with a pending delivery for each
     channel in channel_ids and a "skipped" one (with why) for each in skipped,
     and close the earlier rows of its key. Returns its id."""
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         notification_id = conn.execute(
             "INSERT INTO notifications (created_at, kind, severity, drive_guid, key, title, body,"
             " facts_json, resolves) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1311,7 +1338,7 @@ def get_pending_deliveries() -> list[tuple[int, str, int]]:
 def update_delivery(notification_id: int, channel_id: str, status: str, attempts: int,
                     error: str | None, updated_at: str) -> None:
     """Record a delivery attempt's outcome."""
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.execute(
             "UPDATE notification_deliveries SET status = ?, attempts = ?, error = ?, updated_at = ?"
             " WHERE notification_id = ? AND channel_id = ?",
@@ -1335,7 +1362,7 @@ def ack_notifications(acked_at: str, ids: list[int] | None = None) -> int:
             return 0
         sql += f" AND id IN ({_in(ids)})"
         args.extend(ids)
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         return conn.execute(sql, args).rowcount
 
 
@@ -1348,7 +1375,7 @@ def get_notify_state(key: str) -> str | None:
 
 def set_notify_state(key: str, value_json: str, updated_at: str) -> None:
     """Store a watched condition's latest value."""
-    with _connection() as conn:
+    with _connection(durable=True) as conn:
         conn.execute(
             "INSERT INTO notify_state (key, value_json, updated_at) VALUES (?, ?, ?)"
             " ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
