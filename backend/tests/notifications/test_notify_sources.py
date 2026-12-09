@@ -359,3 +359,9 @@ def test_backend_started_is_info(sent):
     sources.backend_started(1, 2, 1)
     assert sent[0].severity == Severity.INFO and sent[0].kind == "system"
     assert sent[0].body == "1 running task(s) resumed; 2 queued task(s) kept; 1 task(s) interrupted."
+
+
+def test_an_outdated_smartctl_is_a_warning(sent):
+    sources.smartctl_outdated((7, 2), (7, 4))
+    assert sent[0].severity == Severity.WARNING and sent[0].kind == "system"
+    assert sent[0].title == "smartctl 7.2 is too old: DriveCheck needs 7.4 or newer"

@@ -42,7 +42,15 @@ echo "=== [5/5] Passwordless sudo for smartctl (drivecheck group) ==="
 # rule it would hang waiting for a password when invoked by the Flask server.
 # Granted to a group rather than this user directly so the same rule covers
 # a dedicated service account when running drivecheck as a daemon.
-SMARTCTL_PATH="/usr/sbin/smartctl"
+# The rule names the smartctl sudo itself finds, which is /usr/local/sbin's
+# ahead of the package's when smartmontools was also built from source.
+SMARTCTL_PATH="$(sudo sh -c 'command -v smartctl')"
+SMARTCTL_VERSION="$(sudo "$SMARTCTL_PATH" --version | sed -n 's/^smartctl \([0-9.]*\).*/\1/p')"
+if [ "$(printf '%s\n' 7.4 "$SMARTCTL_VERSION" | sort -V | head -1)" != 7.4 ]; then
+  echo "WARNING: $SMARTCTL_PATH is smartctl $SMARTCTL_VERSION; DriveCheck needs 7.4 or newer"
+  echo "         (self-tests on SAS drives fail with older versions). Install a newer"
+  echo "         smartmontools (backports, or built from source) and re-run this script."
+fi
 SUDOERS_FILE="/etc/sudoers.d/drivecheck-smartctl"
 sudo groupadd -f drivecheck
 sudo usermod -aG drivecheck "$(whoami)"

@@ -21,6 +21,7 @@ from system_utils.logging import log_utils
 from system_utils import auth, clock, origin_guard, tls
 from drives.collector.drive_collector import Collector
 from drives.collector import probe_registry
+from drives.tools import smartctl
 from operations import job_logs
 from operations.estimate import DriveFacts, PastRun
 from operations.operation import ParamError, validate_params
@@ -1568,6 +1569,8 @@ if __name__ == "__main__":
     collector.start()
     collector.wait_for_scan()
     notify_sources.backend_started(*job_registry.recover())
+    if (outdated := smartctl.outdated_version()) is not None:
+        notify_sources.smartctl_outdated(outdated, smartctl.MIN_VERSION)
     atexit.register(collector.stop)
     atexit.register(job_registry.shutdown)
     atexit.register(notifier.stop)

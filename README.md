@@ -18,6 +18,18 @@ Requires a Debian/Ubuntu (apt-based) host.
    the `drivecheck` group passwordless `sudo smartctl` access (needed by the
    backend to read SMART data).
 
+   DriveCheck needs smartmontools 7.4 or newer: older versions leave SAS
+   drives' self-test log out of their JSON, so SAS self-tests fail. Ubuntu
+   22.04, Debian 11 and RHEL 8/9 ship older ones; there, build it from source
+   (it installs to `/usr/local`, beside the package) and then run the setup
+   script, which points the sudo rule at the new `smartctl`:
+
+   ```sh
+   wget https://downloads.sourceforge.net/project/smartmontools/smartmontools/7.5/smartmontools-7.5.tar.gz
+   tar xzf smartmontools-7.5.tar.gz && cd smartmontools-7.5
+   ./configure --prefix=/usr/local --sysconfdir=/etc && make -j"$(nproc)" && sudo make install
+   ```
+
 2. Log out and back in (or run `newgrp drivecheck`) so the group membership
    from step 1 takes effect.
 

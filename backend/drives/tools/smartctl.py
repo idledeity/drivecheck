@@ -51,6 +51,38 @@ def run_smartctl(*args) -> dict:
     return json.loads(result.stdout)
 
 
+# Oldest smartctl whose JSON has what DriveCheck reads. 7.3 added most SCSI/SAS
+# fields (the self-test log, start-stop counter, extended self-test duration);
+# 7.4 restored SAS drives' "temperature", which 7.3 named "scsi_temperature".
+# 7.2 (Ubuntu 22.04, Debian 11, RHEL 9) has none of them, so SAS self-tests fail.
+MIN_VERSION = (7, 4)
+
+
+def version() -> tuple[int, ...] | None:
+    """The version of the smartctl `sudo smartctl` runs, or None if unknown."""
+    try:
+        found = run_smartctl("--version").get("smartctl", {}).get("version")
+    except (OSError, ValueError) as e:
+        logger.warning("could not read the smartctl version: %s", e)
+        return None
+    return tuple(found) if found else None
+
+
+def outdated_version() -> tuple[int, ...] | None:
+    """Reads and logs the smartctl version; returns it if older than
+    MIN_VERSION, else None (also when the version can't be read)."""
+    found = version()
+    if found is None:
+        logger.warning("could not tell which smartctl version is installed")
+        return None
+    have, need = ".".join(map(str, found)), ".".join(map(str, MIN_VERSION))
+    if found < MIN_VERSION:
+        logger.warning("smartctl %s is older than %s: SAS self-tests will fail", have, need)
+        return found
+    logger.info("smartctl %s", have)
+    return None
+
+
 def scan() -> dict:
     """smartctl --scan-open: discover attached drives with correct access types.
 

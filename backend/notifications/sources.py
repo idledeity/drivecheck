@@ -21,7 +21,8 @@ What's reported:
   task         a task (not a batch step) failed, was interrupted, or finished
   batch        a batch finished: one message for all its steps
   drive        a new drive appeared, a known one came back, one went away
-  system       DriveCheck started (with what it resumed or interrupted)
+  system       DriveCheck started (with what it resumed or interrupted); the
+               smartctl it runs is older than it needs
 
 Every condition's first value is a silent baseline (state.observe).
 """
@@ -48,7 +49,7 @@ KINDS = {
     "task": "Tasks",
     "batch": "Batches",
     "drive": "Drives added and removed",
-    "system": "DriveCheck started",
+    "system": "DriveCheck itself (started, setup problems)",
 }
 
 _BANDS = ("Healthy", "Aging", "Degraded", "Failing", "Critical")   # analysis.health.STATUSES, best first
@@ -455,6 +456,18 @@ def backend_started(resumed: int, requeued: int, interrupted: int) -> None:
                 body=("; ".join(parts) + ".") if parts else "No tasks were running.",
                 facts={"resumed": resumed, "requeued": requeued, "interrupted": interrupted}))
 
+
+@_hook
+def smartctl_outdated(found: tuple[int, ...], needed: tuple[int, ...]) -> None:
+    """The smartctl DriveCheck runs is older than it needs."""
+    have, need = ".".join(map(str, found)), ".".join(map(str, needed))
+    _send(Event(kind="system", severity=Severity.WARNING,
+                title=f"smartctl {have} is too old: DriveCheck needs {need} or newer",
+                body=(f"smartctl {have}'s JSON output leaves out SAS drives' self-test log and "
+                      "several SAS health fields, so self-tests on SAS drives fail and their "
+                      f"health is read from less data. Install smartmontools {need} or newer "
+                      "and restart DriveCheck."),
+                facts={"found": have, "needed": need}))
 
 
 # --- reminders (the dispatcher's periodic job) ---------------------------------------
