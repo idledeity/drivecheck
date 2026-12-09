@@ -735,7 +735,8 @@ class Collector:
             state.context.guid, captured_at, "smartctl_telemetry", json.dumps(report)
         )
         # Kept past the drive's own log (and past raw snapshot pruning).
-        new_tests = db.record_self_tests(state.context.guid, captured_at, snapshot.extras.get("self_tests") or [])
+        new_tests = db.record_self_tests(state.context.guid, captured_at, snapshot.extras.get("self_tests") or [],
+                                         snapshot.telemetry.signals.power_on_hours)
         notify.self_tests_recorded(state.context.guid, new_tests)
         summary = {
             "snapshot_id": snapshot_id,

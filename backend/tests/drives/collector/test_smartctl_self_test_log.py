@@ -101,7 +101,7 @@ def test_observed_ata_entry_from_standard_and_extended_logs_once():
     assert observed_self_tests(_FULL_X["exos_x16"]) == [{
         "protocol": "ata", "type_code": 1, "type": "Short offline", "result_code": 0,
         "result": "Completed without error", "drive_report": "ok", "power_on_hours": 20513,
-        "lba_first_failure": None,
+        "lba_first_failure": None, "hours_saturated": False,
     }]
 
 
@@ -131,3 +131,14 @@ def test_observed_skips_tests_still_running():
 def test_observed_entry_once_finished():
     [entry] = observed_self_tests(_ATA_RUN["completed"])
     assert (entry["result_code"], entry["drive_report"], entry["power_on_hours"]) == (0, "ok", 20513)
+
+
+def test_observed_scsi_entry_stamped_65535_is_marked_saturated():
+    data = {"scsi_self_test_0": {"code": {"value": 1, "string": "Background short"},
+                                 "result": {"value": 0, "string": "Completed"},
+                                 "power_on_time": {"hours": 65535}},
+            "scsi_self_test_1": {"code": {"value": 1, "string": "Background short"},
+                                 "result": {"value": 0, "string": "Completed"},
+                                 "power_on_time": {"hours": 51984}}}
+    assert [e["hours_saturated"] for e in observed_self_tests(data)] == [True, False]
+    assert [r.detail for r in parse_self_test_log(data, DriveType.SAS)] == ["at ≥65,535h", "at 51,984h"]

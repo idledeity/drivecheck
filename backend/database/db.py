@@ -20,6 +20,38 @@ from jobs.job_models import Batch, Job
 
 logger = logging.getLogger(__name__)
 
+# Its own constant: _migrate_self_test_hours rebuilds the table from it.
+_SELF_TESTS_TABLE = """
+-- Every finished self-test entry seen in a drive's own log (see
+-- record_self_tests), kept after the drive's log rolls it out — ATA's
+-- standard log holds 21 entries of every type, so short tests can push a
+-- long (extended) one out within weeks. One row per entry: the same test in later
+-- reads only moves last_seen_at. Facts only; never pruned (a few rows a drive).
+-- power_on_hours is as the log has it (ATA: 16 bits, wraps at 65536), unless
+-- hours_source says otherwise: a SCSI log stamps every entry past 65,535
+-- hours as 65535, so for those "seen" is the drive's power-on hours at the
+-- read that first listed it, and "unknown" (stored as 65535) an entry already
+-- in the log when DriveCheck first read it. seq tells apart entries that are
+-- otherwise the same: saturated tests dated by one read's hours, numbered
+-- oldest first across types, so (power_on_hours, seq) keeps the log's order.
+CREATE TABLE IF NOT EXISTS drive_self_tests (
+    drive_guid        TEXT NOT NULL,
+    protocol          TEXT NOT NULL,     -- "ata" | "scsi": how to read the codes
+    type_code         INTEGER NOT NULL,
+    type              TEXT NOT NULL,
+    result_code       INTEGER NOT NULL,
+    result            TEXT NOT NULL,
+    drive_report      TEXT NOT NULL,     -- "ok" | "marginal" | "failed"
+    power_on_hours    INTEGER NOT NULL,
+    hours_source      TEXT NOT NULL DEFAULT 'log',  -- "log" | "seen" | "unknown"
+    seq               INTEGER NOT NULL DEFAULT 0,
+    lba_first_failure INTEGER,
+    first_seen_at     TEXT NOT NULL,
+    last_seen_at      TEXT NOT NULL,     -- the latest full read whose log listed it
+    PRIMARY KEY (drive_guid, protocol, type_code, power_on_hours, result_code, seq)
+) WITHOUT ROWID;
+"""
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS drive_records (
     guid           TEXT PRIMARY KEY,
@@ -173,27 +205,7 @@ CREATE TABLE IF NOT EXISTS batches (
     created_at      TEXT NOT NULL
 );
 
--- Every finished self-test entry seen in a drive's own log (see
--- record_self_tests), kept after the drive's log rolls it out — ATA's
--- standard log holds 21 entries of every type, so short tests can push a
--- long (extended) one out within weeks. One row per entry: the same test in later
--- reads only moves last_seen_at. Facts only; never pruned (a few rows a drive).
--- power_on_hours is as the log has it (ATA: 16 bits, wraps at 65536).
-CREATE TABLE IF NOT EXISTS drive_self_tests (
-    drive_guid        TEXT NOT NULL,
-    protocol          TEXT NOT NULL,     -- "ata" | "scsi": how to read the codes
-    type_code         INTEGER NOT NULL,
-    type              TEXT NOT NULL,
-    result_code       INTEGER NOT NULL,
-    result            TEXT NOT NULL,
-    drive_report      TEXT NOT NULL,     -- "ok" | "marginal" | "failed"
-    power_on_hours    INTEGER NOT NULL,
-    lba_first_failure INTEGER,
-    first_seen_at     TEXT NOT NULL,
-    last_seen_at      TEXT NOT NULL,     -- the latest full read whose log listed it
-    PRIMARY KEY (drive_guid, protocol, type_code, power_on_hours, result_code)
-) WITHOUT ROWID;
-
+""" + _SELF_TESTS_TABLE + """
 -- One row per notification event (notifications.model.Event): the record of
 -- what was said, when, about which drive — whatever channels it went to.
 -- key names the condition it's about (e.g. "health_band:<guid>"); a later
@@ -337,6 +349,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if version < 3:
         _migrate_times_to_utc(conn)
         conn.execute("PRAGMA user_version = 3")
+    if version < 4:
+        _migrate_self_test_hours(conn)
+        conn.execute("PRAGMA user_version = 4")
 
 
 # Every stored time column. Times were written as naive local wall-clock
@@ -362,6 +377,80 @@ _TIME_COLUMNS = {
 # this process. Fractional seconds are carried over as written. The hour a
 # DST change repeats can't be told apart, so it's read as its first pass.
 _TO_UTC = "strftime('%Y-%m-%dT%H:%M:%S', substr({c}, 1, 19), 'utc') || substr({c}, 20) || '+00:00'"
+
+
+# What a SCSI self-test log entry reads at or past 65,535 power-on hours
+# (probes.telemetry.smartctl_self_test_log.SCSI_HOURS_SATURATED).
+_SCSI_HOURS_SATURATED = 0xFFFF
+
+_SELF_TEST_V3_COLUMNS = ("drive_guid, protocol, type_code, type, result_code, result, drive_report, "
+                         "power_on_hours, lba_first_failure, first_seen_at, last_seen_at")
+
+
+def _migrate_self_test_hours(conn: sqlite3.Connection) -> None:
+    """v4: drive_self_tests gains hours_source and seq (seq joins the key, so
+    the table is rebuilt), and SCSI rows stored as 65535 are dated the way
+    record_self_tests now dates them: by the drive's power-on hours when first
+    seen, or unknown for one already in the log at DriveCheck's first read."""
+    if "seq" not in {row[1] for row in conn.execute("PRAGMA table_info(drive_self_tests)")}:
+        conn.execute("ALTER TABLE drive_self_tests RENAME TO drive_self_tests_v3")
+        conn.execute(_SELF_TESTS_TABLE)
+        conn.execute(f"INSERT INTO drive_self_tests ({_SELF_TEST_V3_COLUMNS}) "
+                     f"SELECT {_SELF_TEST_V3_COLUMNS} FROM drive_self_tests_v3")
+        conn.execute("DROP TABLE drive_self_tests_v3")
+    rows = conn.execute(
+        """SELECT drive_guid, type_code, result_code, first_seen_at FROM drive_self_tests
+            WHERE protocol = 'scsi' AND power_on_hours = ? AND hours_source = 'log'""",
+        (_SCSI_HOURS_SATURATED,),
+    ).fetchall()
+    for guid, type_code, result_code, first_seen_at in rows:
+        # As _record_saturated: dated only if DriveCheck had read the drive before.
+        read_before = conn.execute(
+            """SELECT 1 FROM drive_signals WHERE drive_guid = ? AND signal = 'power_on_hours' AND captured_at < ?
+                LIMIT 1""",
+            (guid, first_seen_at),
+        ).fetchone() is not None
+        hours = _power_on_hours_at(conn, guid, first_seen_at) if read_before else None
+        conn.execute(
+            """UPDATE drive_self_tests SET hours_source = ?, power_on_hours = ?
+                WHERE drive_guid = ? AND protocol = 'scsi' AND type_code = ? AND result_code = ?
+                  AND power_on_hours = ? AND seq = 0""",
+            ("unknown" if hours is None else "seen", hours or _SCSI_HOURS_SATURATED,
+             guid, type_code, result_code, _SCSI_HOURS_SATURATED),
+        )
+    if not rows:
+        return
+    # Rows sharing an hour all got seq 0: number them oldest first, as
+    # _record_saturated does, so the next read can line them up with the log.
+    # Rows first seen together can't be ordered any better than by type.
+    groups = conn.execute(
+        """SELECT drive_guid, power_on_hours FROM drive_self_tests WHERE hours_source != 'log'
+            GROUP BY drive_guid, power_on_hours HAVING COUNT(*) > 1""").fetchall()
+    for guid, hours in groups:
+        keys = conn.execute(
+            """SELECT type_code, result_code FROM drive_self_tests
+                WHERE drive_guid = ? AND power_on_hours = ? AND hours_source != 'log'
+                ORDER BY first_seen_at, type_code""",
+            (guid, hours),
+        ).fetchall()
+        for seq, (type_code, result_code) in enumerate(keys):
+            conn.execute(
+                """UPDATE drive_self_tests SET seq = ? WHERE drive_guid = ? AND protocol = 'scsi'
+                      AND type_code = ? AND result_code = ? AND power_on_hours = ?""",
+                (seq, guid, type_code, result_code, hours),
+            )
+    logger.info("dated %d SCSI self-test entr(ies) logged past 65,535 power-on hours", len(rows))
+
+
+def _power_on_hours_at(conn: sqlite3.Connection, guid: str, at: str) -> int | None:
+    """The drive's power-on hours as of `at`: drive_signals keeps changes only,
+    so the latest value recorded at or before it."""
+    row = conn.execute(
+        """SELECT value FROM drive_signals WHERE drive_guid = ? AND signal = 'power_on_hours' AND captured_at <= ?
+            ORDER BY captured_at DESC LIMIT 1""",
+        (guid, at),
+    ).fetchone()
+    return int(row[0]) if row and row[0] is not None else None
 
 
 def _migrate_times_to_utc(conn: sqlite3.Connection) -> None:
@@ -574,16 +663,25 @@ def get_latest_raw_snapshot(guid: str) -> sqlite3.Row | None:
         ).fetchone()
 
 
-def record_self_tests(guid: str, captured_at: str, entries: list[dict]) -> list[dict]:
+def record_self_tests(guid: str, captured_at: str, entries: list[dict],
+                      power_on_hours: int | None = None) -> list[dict]:
     """Add a full read's self-test log entries (as observed_self_tests gives
     them) to drive_self_tests; ones already there just get last_seen_at moved
     forward. Returns the entries that were new. Safe to replay with older reads (the
-    backfill): first_seen_at only moves back, last_seen_at only forward."""
+    backfill): first_seen_at only moves back, last_seen_at only forward.
+
+    Saturated SCSI entries (all stamped 65535) can't be told apart by their
+    hours, so they're matched by place instead (_record_saturated): new ones
+    get power_on_hours, the drive's hours at this read."""
     if not entries:
         return []
     with _connection() as conn:
-        new = []
+        saturated = [e for e in entries if e.get("hours_saturated")]
+        # Read before this read's updates move last_seen_at.
+        new = _record_saturated(conn, guid, captured_at, saturated, power_on_hours) if saturated else []
         for e in entries:
+            if e.get("hours_saturated"):
+                continue
             cur = conn.execute(
                 """INSERT INTO drive_self_tests (drive_guid, protocol, type_code, type, result_code, result,
                                                  drive_report, power_on_hours, lba_first_failure,
@@ -600,12 +698,77 @@ def record_self_tests(guid: str, captured_at: str, entries: list[dict]) -> list[
                 """UPDATE drive_self_tests
                       SET first_seen_at = MIN(first_seen_at, ?), last_seen_at = MAX(last_seen_at, ?)
                     WHERE drive_guid = ? AND protocol = ? AND type_code = ? AND power_on_hours = ?
-                      AND result_code = ?""",
+                      AND result_code = ? AND seq = 0""",
                 (captured_at, captured_at, guid, e["protocol"], e["type_code"], e["power_on_hours"],
                  e["result_code"]),
             )
         logger.debug("recorded %d self-test log entr(ies) for drive %s, %d new", len(entries), guid, len(new))
         return new
+
+
+def _record_saturated(conn: sqlite3.Connection, guid: str, captured_at: str, entries: list[dict],
+                      power_on_hours: int | None) -> list[dict]:
+    """Record a read's saturated SCSI entries (newest first); returns the new ones.
+
+    Once a drive passes 65,535 hours every new entry lands on top of the log
+    stamped 65535, so they are the top of the log. Lined up against the
+    previous read's (the rows it listed), the smallest shift that makes this
+    read's list continue that one is how many tests are new; the rest are the
+    rows they line up with. A log of nothing but the same test can't show a
+    new one once full: the shift of 0 fits too. Not replayable: an older read
+    than the last one recorded is left out.
+
+    A new entry is dated by power_on_hours (hours_source "seen": it ran at
+    or before then), or left undated ("unknown") at DriveCheck's first read
+    of the drive (its log is older than that) or without the drive's hours."""
+    last_read = conn.execute("SELECT MAX(last_seen_at) FROM drive_self_tests WHERE drive_guid = ?",
+                             (guid,)).fetchone()[0]
+    if last_read is not None and captured_at <= last_read:
+        return []
+    previous = conn.execute(
+        """SELECT type_code, result_code, power_on_hours, seq FROM drive_self_tests
+            WHERE drive_guid = ? AND protocol = 'scsi' AND hours_source != 'log' AND last_seen_at = ?
+            ORDER BY hours_source = 'unknown', power_on_hours DESC, seq DESC""",
+        (guid, last_read),
+    ).fetchall()
+    current = [(e["type_code"], e["result_code"]) for e in entries]
+    before = [(r[0], r[1]) for r in previous]
+    shift = next(k for k in range(len(current) + 1) if current[k:] == before[:len(current) - k])
+    for type_code, result_code, hours, seq in previous[:len(current) - shift]:
+        conn.execute(
+            """UPDATE drive_self_tests SET last_seen_at = ?
+                WHERE drive_guid = ? AND protocol = 'scsi' AND type_code = ? AND result_code = ?
+                  AND power_on_hours = ? AND seq = ?""",
+            (captured_at, guid, type_code, result_code, hours, seq),
+        )
+    # Read before: its log was listed before, or (an empty log) its hours were
+    # recorded at an earlier read (drive_signals keeps each signal's newest row).
+    read_before = last_read is not None or conn.execute(
+        """SELECT 1 FROM drive_signals WHERE drive_guid = ? AND signal = 'power_on_hours' AND captured_at < ?
+            LIMIT 1""",
+        (guid, captured_at),
+    ).fetchone() is not None
+    dated = read_before and power_on_hours is not None
+    hours = power_on_hours if dated else _SCSI_HOURS_SATURATED
+    new = []
+    for e in reversed(entries[:shift]):   # oldest first, so a newer one gets the higher seq
+        # Counted across types, so (power_on_hours, seq) orders them as the log did.
+        seq = conn.execute(
+            """SELECT COALESCE(MAX(seq) + 1, 0) FROM drive_self_tests
+                WHERE drive_guid = ? AND protocol = 'scsi' AND power_on_hours = ? AND hours_source != 'log'""",
+            (guid, hours),
+        ).fetchone()[0]
+        conn.execute(
+            """INSERT INTO drive_self_tests (drive_guid, protocol, type_code, type, result_code, result,
+                                             drive_report, power_on_hours, hours_source, seq,
+                                             lba_first_failure, first_seen_at, last_seen_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (guid, e["protocol"], e["type_code"], e["type"], e["result_code"], e["result"], e["drive_report"],
+             hours, "seen" if dated else "unknown", seq, e.get("lba_first_failure"), captured_at, captured_at),
+        )
+        new.append({**e, "power_on_hours": hours})
+    new.reverse()
+    return new
 
 
 def get_self_tests(guids: list[str]) -> dict[str, list[dict]]:
@@ -617,7 +780,7 @@ def get_self_tests(guids: list[str]) -> dict[str, list[dict]]:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """SELECT * FROM drive_self_tests WHERE drive_guid IN (SELECT value FROM json_each(?))
-                ORDER BY drive_guid, power_on_hours DESC, first_seen_at DESC""",
+                ORDER BY drive_guid, power_on_hours DESC, seq DESC, first_seen_at DESC""",
             (json.dumps(guids),),
         ).fetchall()
     for row in rows:

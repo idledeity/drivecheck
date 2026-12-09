@@ -64,9 +64,12 @@ def build_self_tests(rows: list[dict], current_poh: int | None, recent: dict[str
          "hours_reset": bool, "log_seen_at": str | None, "log_missing": bool}
 
     hours is the entry's power-on hours with ATA's 16-bit wrap undone against
-    current_poh. age_hours is None when it can't be told: no current hours, or
-    the entry ran at more hours than the drive has now (its counter was reset,
-    e.g. a refurbished drive) — hours_reset says that was seen.
+    current_poh; for a SCSI entry the log stamped 65535 it's the drive's hours
+    when DriveCheck first saw it (hours_source "seen", db.record_self_tests).
+    age_hours is None when it can't be told: no current hours, an entry the
+    log stamped 65535 before DriveCheck first read the drive (hours_source
+    "unknown"), or the entry ran at more hours than the drive has now (its
+    counter was reset, e.g. a refurbished drive) — hours_reset says that was seen.
 
     in_drive_log: the newest read that listed any entries listed this one.
     Not the latest full read: smartctl leaves the log out of some reads (a
@@ -90,7 +93,8 @@ def build_self_tests(rows: list[dict], current_poh: int | None, recent: dict[str
     entries = []
     for row in rows:
         hours = _unwrap(row["protocol"], row["power_on_hours"], current_poh)
-        age = current_poh - hours if current_poh is not None and hours <= current_poh else None
+        undated = row.get("hours_source") == "unknown"
+        age = current_poh - hours if current_poh is not None and hours <= current_poh and not undated else None
         entries.append({
             **row,
             "kind": _KINDS.get(row["protocol"], {}).get(row["type_code"]),
@@ -98,7 +102,8 @@ def build_self_tests(rows: list[dict], current_poh: int | None, recent: dict[str
             "age_hours": age,
             "in_drive_log": row["last_seen_at"] >= log_seen_at,
         })
-    hours_reset = current_poh is not None and any(e["hours"] > current_poh for e in entries)
+    hours_reset = current_poh is not None and any(
+        e["hours"] > current_poh and e.get("hours_source") != "unknown" for e in entries)
     # Newest first; ageless entries last, in the order rows came (stable sort).
     entries.sort(key=lambda e: (e["age_hours"] is None, e["age_hours"] or 0))
     latest = {}
@@ -114,7 +119,8 @@ def build_self_tests(rows: list[dict], current_poh: int | None, recent: dict[str
 
 
 def _unwrap(protocol: str, hours: int, current_poh: int | None) -> int:
-    """SCSI logs the full count; ATA wraps (see unwrap_ata_hours)."""
+    """ATA wraps (see unwrap_ata_hours). SCSI saturates at 65535 instead, which
+    db.record_self_tests has already replaced with the hours it was seen at."""
     return unwrap_ata_hours(hours, current_poh) if protocol == "ata" else hours
 
 

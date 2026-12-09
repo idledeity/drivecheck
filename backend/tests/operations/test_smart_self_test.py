@@ -14,10 +14,9 @@ import pytest
 from drives.drive_models import DriveContext, DriveDescriptor, DriveTraits, DriveType
 from drives.tools.smartctl import SelfTestType, SmartctlResult
 from operations.catalog import smart_self_test_base
-from operations.catalog.smart_self_test_base import _log_has_new_entry
 from operations.catalog.smart_self_test_conveyance import SmartSelfTestConveyanceOperation
 from operations.catalog.smart_self_test_long import SmartSelfTestLongOperation
-from operations.catalog.smart_self_test_readers import AtaReader, ScsiReader
+from operations.catalog.smart_self_test_readers import AtaReader, ScsiReader, log_has_new_entry
 from operations.catalog.smart_self_test_short import SmartSelfTestShortOperation
 from operations.operation import OperationCancelled, ReattachFailed
 
@@ -145,22 +144,22 @@ def test_drives_without_self_test_support_get_none():
 
 
 # ---------------------------------------------------------------------------
-# _log_has_new_entry
+# log_has_new_entry
 # ---------------------------------------------------------------------------
 
 def test_new_entry_when_log_grows_even_if_rows_are_identical():
     old = [_scsi_entry()] * 3
-    assert _log_has_new_entry(old, [_scsi_entry()] * 4) is True
+    assert log_has_new_entry(old, [_scsi_entry()] * 4) is True
 
 
 def test_no_new_entry_when_log_is_unchanged():
     old = [_scsi_entry()] * 3
-    assert _log_has_new_entry(old, list(old)) is False
+    assert log_has_new_entry(old, list(old)) is False
 
 
 def test_new_entry_when_full_log_rotates():
     old = [_scsi_entry(hours=h) for h in (3, 2, 1)]
-    assert _log_has_new_entry(old, [_scsi_entry(hours=h) for h in (4, 3, 2)]) is True
+    assert log_has_new_entry(old, [_scsi_entry(hours=h) for h in (4, 3, 2)]) is True
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +318,8 @@ def test_real_sas_short_test_passes(smartctl_script):
     smartctl_script.extend([REAL_SAS["before_start"], REAL_SAS["running"], REAL_SAS["running"], REAL_SAS["completed"]])
     op, result = _run_short()
     assert result == {"device": DEVICE, "test_type": "short", "result": "Completed"}
-    assert op.get_reattach_data() == {"start_hours": REAL_START_HOURS}
+    assert op.get_reattach_data() == {"start_hours": REAL_START_HOURS,
+                                      "log_before": _scsi_log(REAL_SAS["before_start"])}
 
 
 def test_real_sas_drive_that_never_starts_the_test_fails(smartctl_script):
@@ -344,6 +344,65 @@ def test_real_sas_finished_during_downtime_is_recovered(smartctl_script):
     assert result["result"] == "Completed"
 
 
+def _scsi_log(data):
+    return ScsiReader().log(data)
+
+
+def _saturated(data, poh=77198):
+    """data as from a drive past 65,535 hours: its newest entry, if dated, reads 65535."""
+    data = json.loads(json.dumps(data))
+    data["power_on_time"]["hours"] = poh
+    if "hours" in data["scsi_self_test_0"].get("power_on_time", {}):
+        data["scsi_self_test_0"]["power_on_time"]["hours"] = 65535
+    return data
+
+
+SATURATED_SAS = {k: _saturated(REAL_SAS[k]) for k in ("before_start", "running", "completed")}
+
+
+def test_saturated_sas_short_test_passes_and_saves_the_log_for_reattach(smartctl_script):
+    smartctl_script.extend([SATURATED_SAS["before_start"], SATURATED_SAS["running"], SATURATED_SAS["completed"]])
+    op, result = _run_short()
+    assert result["result"] == "Completed"
+    assert op.get_reattach_data() == {"start_hours": 77198, "log_before": _scsi_log(SATURATED_SAS["before_start"])}
+
+
+def test_saturated_sas_finished_during_downtime_is_recovered_by_the_log_growing(smartctl_script):
+    # Stamped 65535, not the start hours: the new log entry is the proof.
+    smartctl_script.append(SATURATED_SAS["completed"])
+    op = SmartSelfTestShortOperation()
+    result = op.reattach(_context(DriveType.SAS), {}, {
+        "start_hours": 77198, "log_before": _scsi_log(SATURATED_SAS["before_start"])})
+    assert result["result"] == "Completed"
+
+
+def test_saturated_sas_finished_during_downtime_unconfirmed_without_the_saved_log(smartctl_script):
+    # A job saved before log_before was: 65535 can't say it's ours.
+    smartctl_script.append(SATURATED_SAS["completed"])
+    with pytest.raises(ReattachFailed, match="could not confirm"):
+        SmartSelfTestShortOperation().reattach(_context(DriveType.SAS), {}, {"start_hours": 77198})
+
+
+def test_saturated_sas_unchanged_log_is_not_our_test(smartctl_script):
+    smartctl_script.append(SATURATED_SAS["completed"])
+    log = _scsi_log(SATURATED_SAS["completed"])
+    with pytest.raises(ReattachFailed, match="could not confirm"):
+        SmartSelfTestShortOperation().reattach(_context(DriveType.SAS), {}, {"start_hours": 77198, "log_before": log})
+
+
+def test_sas_finished_entry_of_another_type_is_not_ours(smartctl_script):
+    # The newest entry is a short test at the start hour; this job was a long one.
+    smartctl_script.append(REAL_SAS["completed"])
+    with pytest.raises(ReattachFailed, match="could not confirm"):
+        SmartSelfTestLongOperation().reattach(_context(DriveType.SAS), {}, {"start_hours": REAL_START_HOURS})
+
+
+def test_saturated_sas_running_test_reattaches():
+    running = _saturated(REAL_SAS["running"])
+    running["scsi_self_test_0"]["power_on_time"] = {"hours": 65535}
+    assert ScsiReader().running_hours(running) is None    # 65535 says nothing about when
+
+
 # ---------------------------------------------------------------------------
 # Real ATA responses — captured around a short self-test on a real SATA drive
 # ---------------------------------------------------------------------------
@@ -362,7 +421,9 @@ def test_real_ata_short_test_passes_with_percent_progress(smartctl_script):
     smartctl_script.extend([REAL_ATA["before_start"], REAL_ATA["running"], REAL_ATA["running_later"], REAL_ATA["completed"]])
     op, result = _run_short_ata()
     assert "without error" in result["result"]
-    assert op.get_reattach_data() == {"start_hours": REAL_ATA_START_HOURS}
+    assert op.get_reattach_data() == {
+        "start_hours": REAL_ATA_START_HOURS,
+        "log_before": AtaReader().log(REAL_ATA["before_start"])}
 
 
 def test_real_ata_stale_completed_status_is_not_taken_as_the_result(smartctl_script):

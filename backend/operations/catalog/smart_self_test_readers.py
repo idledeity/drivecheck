@@ -27,6 +27,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from analysis.self_tests import unwrap_ata_hours
+from drives.collector.probes.telemetry.smartctl_self_test_log import SCSI_HOURS_SATURATED
 from drives.drive_models import DriveType
 from drives.tools.smartctl import SelfTestType
 
@@ -96,8 +97,21 @@ class SelfTestReader(ABC):
         start means another test is running."""
 
     @abstractmethod
-    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType,
+                     log_before: list[dict] | None = None) -> Finished | None:
         """The finished log entry recorded for a test_type test started at start_hours, if any."""
+
+
+def log_has_new_entry(before: list[dict], after: list[dict]) -> bool:
+    """True if the self-test log gained an entry since `before` was read.
+
+    Entries carry no unique id and the log can hold identical rows (same type,
+    result and hour), so a new entry is seen as the log growing, or, once the
+    log is full and rotating, as its contents changing.
+    """
+    if len(after) > len(before):
+        return True
+    return len(after) == len(before) and after != before
 
 
 def _ata_scsi_passed(result: str) -> bool:
@@ -161,7 +175,8 @@ class AtaReader(SelfTestReader):
         hours = table[0].get("lifetime_hours")
         return unwrap_ata_hours(hours, _poh(data)) if hours else hours
 
-    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType,
+                     log_before: list[dict] | None = None) -> Finished | None:
         # The newest finished entry of this type, if stamped at or after the start.
         # Not an exact match: an HP MB3000GCVBT stamps the hour the test ended
         # (a long test started at 67443h logged at 67448h), the Exos the start hour.
@@ -183,6 +198,9 @@ class AtaReader(SelfTestReader):
 def _poh(data: dict) -> int | None:
     return data.get("power_on_time", {}).get("hours")
 
+
+# SCSI self-test codes per test: background, then foreground.
+_SCSI_TYPE_CODES = {SelfTestType.SHORT: (1, 5), SelfTestType.LONG: (2, 6)}
 
 # smartctl's line for a running SCSI self-test, e.g. "Self-test execution status:\t\t13% of test remaining".
 _SCSI_REMAINING = re.compile(r"^Self-test execution status:\s+(\d+)% of test remaining", re.MULTILINE)
@@ -222,11 +240,23 @@ class ScsiReader(SelfTestReader):
         return data.get("power_on_time", {}).get("hours")
 
     def running_hours(self, data: dict) -> int | None:
-        return data.get("scsi_self_test_0", {}).get("power_on_time", {}).get("hours")
+        # Past 65,535 hours the log stamps 65535, which says nothing about when.
+        hours = data.get("scsi_self_test_0", {}).get("power_on_time", {}).get("hours")
+        return None if hours is not None and hours >= SCSI_HOURS_SATURATED else hours
 
-    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType,
+                     log_before: list[dict] | None = None) -> Finished | None:
+        # The newest entry, if it's a test_type test stamped with the start hour.
+        # Past 65,535 hours every entry reads 65535, so there the proof is the
+        # log having gained an entry since log_before (read before the start).
         entry = data.get("scsi_self_test_0", {})
-        if entry.get("power_on_time", {}).get("hours") != start_hours:
+        if entry.get("code", {}).get("value") not in _SCSI_TYPE_CODES[test_type]:
+            return None
+        hours = entry.get("power_on_time", {}).get("hours")
+        if hours is not None and hours >= SCSI_HOURS_SATURATED:
+            if log_before is None or not log_has_new_entry(log_before, self.log(data)):
+                return None
+        elif hours != start_hours:
             return None
         result = entry.get("result", {}).get("string", "Unknown")
         return Finished(result, _ata_scsi_passed(result))
@@ -273,7 +303,8 @@ class NvmeReader(SelfTestReader):
         table = self.log(data)
         return table[0].get("power_on_hours") if table else None
 
-    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType) -> Finished | None:
+    def completed_at(self, data: dict, start_hours: int, test_type: SelfTestType,
+                     log_before: list[dict] | None = None) -> Finished | None:
         for entry in self.log(data):
             if entry.get("power_on_hours") == start_hours:
                 return self._finished(entry)

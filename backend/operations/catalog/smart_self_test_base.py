@@ -45,7 +45,8 @@ from drives.drive_models import DriveContext
 from drives.tools import smartctl
 from drives.tools.smartctl import SelfTestType
 from drives.tools.timeout import ProbeTimeout
-from operations.catalog.smart_self_test_readers import Finished, Running, SelfTestReader, reader_for
+from operations.catalog.smart_self_test_readers import (Finished, Running, SelfTestReader, log_has_new_entry,
+                                                         reader_for)
 from operations.estimate import DriveFacts, Estimate, stated_self_test_seconds
 from operations.operation import OperationBase, OperationCancelled, OperationProgress, ReattachFailed
 
@@ -74,18 +75,6 @@ def _no_answer(data: dict, reader: SelfTestReader) -> str | None:
     if not reader.reports_status(data):
         return "the drive did not report its self-test status"
     return None
-
-
-def _log_has_new_entry(before: list[dict], after: list[dict]) -> bool:
-    """True if the self-test log gained an entry since `before` was read.
-
-    Entries carry no unique id and the log can hold identical rows (same type,
-    result and hour), so a new entry is seen as the log growing, or, once the
-    log is full and rotating, as its contents changing.
-    """
-    if len(after) > len(before):
-        return True
-    return len(after) == len(before) and after != before
 
 
 class SmartSelfTestOperation(OperationBase):
@@ -179,6 +168,10 @@ class SmartSelfTestOperation(OperationBase):
         access_type = context.descriptor.access_type
         reader = self._use_reader(context)
         poh_expected = reattach_data.get("start_hours")
+        # Saved since SCSI logs past 65,535 hours stopped dating entries (see
+        # ScsiReader.completed_at); None for a job saved before that.
+        log_before = reattach_data.get("log_before")
+        self._log_before_start = log_before or []
 
         if poh_expected is None:
             raise ReattachFailed("power-on-hours not captured before restart — cannot confirm which self-test to resume")
@@ -208,7 +201,7 @@ class SmartSelfTestOperation(OperationBase):
             logger.info("reattached to in-progress self-test on %s", device)
             return self._poll_until_done(device, access_type, capture_start_hours=False)
 
-        finished = reader.completed_at(data, poh_expected, self.test_type)
+        finished = reader.completed_at(data, poh_expected, self.test_type, log_before)
         if finished is not None:
             logger.info("self-test on %s finished during downtime: %s", device, finished.result)
             return self._finalize(device, finished)
@@ -276,7 +269,7 @@ class SmartSelfTestOperation(OperationBase):
             # if the drive hasn't registered ours yet — only accept it with proof.
             log = reader.log(data)
             log_seen = log_seen or bool(log)
-            if not self._seen_running and not _log_has_new_entry(self._log_before_start, log):
+            if not self._seen_running and not log_has_new_entry(self._log_before_start, log):
                 unconfirmed_polls += 1
                 if unconfirmed_polls >= _UNCONFIRMED_POLL_LIMIT:
                     self._message = "Failed"
@@ -308,7 +301,7 @@ class SmartSelfTestOperation(OperationBase):
     def get_reattach_data(self) -> dict | None:
         if self._start_hours is None:
             return None
-        return {"start_hours": self._start_hours}
+        return {"start_hours": self._start_hours, "log_before": self._log_before_start}
 
     def get_progress(self) -> OperationProgress:
         return OperationProgress(percent=self._percent, message=self._message, expected_seconds=self._expected_seconds)

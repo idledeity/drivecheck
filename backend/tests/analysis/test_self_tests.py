@@ -97,3 +97,18 @@ def test_log_missing_when_the_latest_read_listed_no_tests():
     view = build_self_tests(rows, 1000, latest_read_at="2026-03-02T00:00:00")
     assert (view["log_missing"], view["log_seen_at"]) == (True, READ)
     assert build_self_tests([], 1000, latest_read_at=READ)["log_missing"] is False   # never listed any
+
+
+def test_a_saturated_scsi_entry_seen_by_drivecheck_ages_from_then():
+    row = {**_row(70010, type_code=1, protocol="scsi"), "hours_source": "seen"}
+    view = build_self_tests([row], 70100)
+    assert view["latest"]["short"]["age_hours"] == 90
+    assert view["latest"]["short"]["recent"] is True
+
+
+def test_a_saturated_scsi_entry_older_than_drivecheck_has_no_age():
+    row = {**_row(65535, type_code=1, protocol="scsi"), "hours_source": "unknown"}
+    view = build_self_tests([row], 70100)
+    assert view["latest"]["short"]["age_hours"] is None
+    assert view["latest"]["short"]["recent"] is None
+    assert view["hours_reset"] is False

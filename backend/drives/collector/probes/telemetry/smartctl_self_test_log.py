@@ -25,6 +25,10 @@ from drives.drive_models import AttributeFact, DriveType
 
 logger = logging.getLogger(__name__)
 
+# A SCSI log entry's power-on hours are 16 bits and stop at FFFFh (SPC-4,
+# self-test results log parameter): past 65,535 hours every entry reads 65535.
+SCSI_HOURS_SATURATED = 0xFFFF
+
 
 def parse_self_test_log(data: dict, drive_type: DriveType) -> list[AttributeFact]:
     """Facts for a drive's native self-test history, most recent first."""
@@ -88,7 +92,7 @@ def _scsi_row(index: int, entry: dict) -> AttributeFact:
     detail_parts = []
     poh = entry.get("power_on_time", {}).get("hours")
     if poh is not None:
-        detail_parts.append(f"at {poh:,}h")
+        detail_parts.append(f"at {'≥' if poh >= SCSI_HOURS_SATURATED else ''}{poh:,}h")
     sense_key = entry.get("sense_key", {}).get("string")
     if sense_key:
         detail_parts.append(sense_key)
@@ -114,7 +118,9 @@ _SCSI_IN_PROGRESS = 15
 def observed_self_tests(data: dict) -> list[dict]:
     """The drive's finished self-test log entries as plain facts, newest
     first: {protocol, type_code, type, result_code, result, drive_report,
-    power_on_hours, lba_first_failure}. Reads whichever log the read holds
+    power_on_hours, lba_first_failure, hours_saturated}. hours_saturated marks
+    a SCSI entry stamped 65535: it ran at 65,535 hours or later, when exactly
+    the log can't say (db.record_self_tests dates it). Reads whichever log the read holds
     (ATA standard + extended, or SCSI), so it needs no drive type. Entries
     still running, or without power-on hours, are left out: their result or
     place in time isn't settled, as are ones without type or result codes
@@ -166,6 +172,7 @@ def _ata_entry(entry: dict) -> dict | None:
         "drive_report": report,
         "power_on_hours": hours,
         "lba_first_failure": entry.get("lba"),
+        "hours_saturated": False,
     }
 
 
@@ -188,4 +195,5 @@ def _scsi_entry(entry: dict) -> dict | None:
         "drive_report": report,
         "power_on_hours": hours,
         "lba_first_failure": entry.get("lba_first_failure", {}).get("value"),
+        "hours_saturated": hours >= SCSI_HOURS_SATURATED,
     }

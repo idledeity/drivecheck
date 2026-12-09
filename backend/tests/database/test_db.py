@@ -517,6 +517,104 @@ def test_record_self_tests_same_hour_different_result_are_separate():
     assert len(db.get_self_tests(["g1"])["g1"]) == 2
 
 
+# A SAS drive past 65,535 hours: its log stamps every new entry 65535.
+
+def _sat(type_code=1, result_code=0):
+    return {"protocol": "scsi", "type_code": type_code, "type": "Background short", "result_code": result_code,
+            "result": "Completed", "drive_report": "ok", "power_on_hours": 65535, "lba_first_failure": None,
+            "hours_saturated": True}
+
+
+def _scsi_test(hours, type_code=2):
+    return {"protocol": "scsi", "type_code": type_code, "type": "Background long", "result_code": 0,
+            "result": "Completed", "drive_report": "ok", "power_on_hours": hours, "lba_first_failure": None,
+            "hours_saturated": False}
+
+
+def _t(day, hour=0):
+    return f"2026-01-{day:02d}T{hour:02d}:00:00+00:00"
+
+
+def _sat_rows(guid="g1"):
+    return [(r["type_code"], r["power_on_hours"], r["hours_source"], r["seq"], r["first_seen_at"], r["last_seen_at"])
+            for r in db.get_self_tests([guid])[guid] if r["hours_source"] != "log"]
+
+
+def test_saturated_entries_in_the_log_at_the_first_read_are_undated():
+    db.record_self_tests("g1", _t(1), [_sat(), _sat(), _scsi_test(50000)], power_on_hours=70000)
+    assert _sat_rows() == [(1, 65535, "unknown", 1, _t(1), _t(1)), (1, 65535, "unknown", 0, _t(1), _t(1))]
+
+
+def test_a_new_saturated_entry_is_dated_by_the_drives_hours_and_kept_across_reads():
+    db.record_self_tests("g1", _t(1), [_sat(), _scsi_test(50000)], power_on_hours=70000)
+    new = db.record_self_tests("g1", _t(2), [_sat(), _sat(), _scsi_test(50000)], power_on_hours=70010)
+    assert [e["power_on_hours"] for e in new] == [70010]
+    assert db.record_self_tests("g1", _t(3), [_sat(), _sat(), _scsi_test(50000)], power_on_hours=70020) == []
+    assert _sat_rows() == [(1, 70010, "seen", 0, _t(2), _t(3)), (1, 65535, "unknown", 0, _t(1), _t(3))]
+
+
+def test_two_new_saturated_entries_at_the_same_hours_stay_two():
+    db.record_self_tests("g1", _t(1), [_scsi_test(50000)], power_on_hours=70000)
+    db.record_self_tests("g1", _t(2), [_sat(), _scsi_test(50000)], power_on_hours=70010)
+    db.record_self_tests("g1", _t(2, 1), [_sat(), _sat(), _scsi_test(50000)], power_on_hours=70010)
+    assert _sat_rows() == [(1, 70010, "seen", 1, _t(2, 1), _t(2, 1)), (1, 70010, "seen", 0, _t(2), _t(2, 1))]
+
+
+def test_a_new_saturated_entry_is_found_when_a_full_log_rotates():
+    # Long, short, short... the oldest rolls out as the new one comes in.
+    log = [_sat(2), _sat(1), _sat(1)]
+    db.record_self_tests("g1", _t(1), log, power_on_hours=70000)
+    new = db.record_self_tests("g1", _t(2), [_sat(1)] + log[:2], power_on_hours=70010)
+    assert [(e["type_code"], e["power_on_hours"]) for e in new] == [(1, 70010)]
+
+
+def test_a_drives_first_test_after_an_empty_log_is_dated():
+    db.record_signals("g1", _t(1), {"power_on_hours": 70000})
+    db.record_signals("g1", _t(2), {"power_on_hours": 70010})
+    db.record_self_tests("g1", _t(2), [_sat()], power_on_hours=70010)
+    assert _sat_rows() == [(1, 70010, "seen", 0, _t(2), _t(2))]
+
+
+def test_saturated_entries_without_the_drives_hours_are_undated():
+    db.record_self_tests("g1", _t(1), [_scsi_test(50000)], power_on_hours=70000)
+    db.record_self_tests("g1", _t(2), [_sat(), _scsi_test(50000)])
+    assert _sat_rows() == [(1, 65535, "unknown", 0, _t(2), _t(2))]
+
+
+def test_an_older_read_of_saturated_entries_is_left_out():
+    db.record_self_tests("g1", _t(2), [_sat()], power_on_hours=70010)
+    assert db.record_self_tests("g1", _t(1), [_sat(), _sat()], power_on_hours=70000) == []
+
+
+def test_migration_dates_saturated_scsi_rows_and_adds_seq(isolated_data_dir):
+    with db._connection() as conn:
+        conn.execute("DROP TABLE drive_self_tests")
+        conn.execute("""CREATE TABLE drive_self_tests (
+            drive_guid TEXT NOT NULL, protocol TEXT NOT NULL, type_code INTEGER NOT NULL, type TEXT NOT NULL,
+            result_code INTEGER NOT NULL, result TEXT NOT NULL, drive_report TEXT NOT NULL,
+            power_on_hours INTEGER NOT NULL, lba_first_failure INTEGER, first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            PRIMARY KEY (drive_guid, protocol, type_code, power_on_hours, result_code)) WITHOUT ROWID""")
+        rows = [("g1", 2, 50000, _t(1)),     # dated by the log
+                ("g1", 1, 65535, _t(2)),     # appeared after the first read: dated
+                ("g2", 1, 65535, _t(1)),     # in the log at g2's first read: undated
+                ("g2", 2, 65535, _t(1))]
+        conn.executemany(
+            """INSERT INTO drive_self_tests VALUES (?, 'scsi', ?, 't', 0, 'Completed', 'ok', ?, NULL, ?, ?)""",
+            [(g, code, hours, seen, seen) for g, code, hours, seen in rows])
+        conn.execute("PRAGMA user_version = 3")
+    db.record_signals("g1", _t(1), {"power_on_hours": 70000})
+    db.record_signals("g1", _t(2, 0), {"power_on_hours": 70024})
+    db.record_signals("g2", _t(1), {"power_on_hours": 70000})
+    db.init()
+    assert [(r["power_on_hours"], r["hours_source"], r["seq"]) for r in db.get_self_tests(["g1"])["g1"]] == [
+        (70024, "seen", 0), (50000, "log", 0)]
+    assert _sat_rows("g2") == [(2, 65535, "unknown", 1, _t(1), _t(1)), (1, 65535, "unknown", 0, _t(1), _t(1))]
+    # The rebuilt table takes a second row of an otherwise identical test.
+    db.record_self_tests("g1", _t(3), [_sat(), _sat(), _scsi_test(50000)], power_on_hours=70024)
+    assert len(_sat_rows()) == 2
+
+
 def test_self_tests_survive_history_pruning():
     db.record_self_tests("g1", "2020-01-01T00:00:00+00:00", [_self_test(100)])
     db.prune_history("2026-01-01T00:00:00+00:00")
