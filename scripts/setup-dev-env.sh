@@ -54,9 +54,21 @@ fi
 SUDOERS_FILE="/etc/sudoers.d/drivecheck-smartctl"
 sudo groupadd -f drivecheck
 sudo usermod -aG drivecheck "$(whoami)"
-echo "%drivecheck ALL=(root) NOPASSWD: $SMARTCTL_PATH" | sudo tee "$SUDOERS_FILE" > /dev/null
-sudo chmod 440 "$SUDOERS_FILE"
-sudo visudo -cf "$SUDOERS_FILE"
+# The backend runs smartctl every few seconds per drive. sudo would log each
+# run to auth.log and the journal: the command (log_allowed), plus the PAM
+# session opening and closing (pam_session). That's three lines a run, all
+# written to the system disk, so both are off for smartctl. Refused attempts
+# are still logged (log_denied).
+SUDOERS_TMP="$(mktemp)"
+cat > "$SUDOERS_TMP" <<EOF
+Cmnd_Alias DRIVECHECK_SMARTCTL = $SMARTCTL_PATH
+Defaults!DRIVECHECK_SMARTCTL !log_allowed, !pam_session
+%drivecheck ALL=(root) NOPASSWD: DRIVECHECK_SMARTCTL
+EOF
+# Checked before it's installed: a broken file in sudoers.d disables sudo.
+sudo visudo -cf "$SUDOERS_TMP"
+sudo install -m 440 -o root -g root "$SUDOERS_TMP" "$SUDOERS_FILE"
+rm -f "$SUDOERS_TMP"
 
 echo ""
 echo "============================================"
