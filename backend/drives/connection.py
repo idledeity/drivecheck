@@ -10,8 +10,9 @@ served rather than collected.
 bay_facts() reads where the OS itself knows a drive's bay or slot: an SES
 enclosure slot (the kernel's ses driver), a SAS end device's bay identifier
 (mpt2sas/mpt3sas), the PCIe slot an NVMe drive sits in, a USB port. Behind a
-RAID controller (MegaRAID/PERC, Smart Array) the firmware hides the
-backplane, so nothing shows here; that needs the vendor's interface as root.
+RAID controller (MegaRAID/PERC, a Smart Array in RAID mode) the firmware
+hides the backplane, so nothing shows here; that needs the vendor's
+interface as root. A Smart Array in HBA mode (hpsa) passes SES through.
 Controller phy/port numbers are deliberately not offered as bays: cabling
 decides which port reaches which bay.
 """

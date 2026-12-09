@@ -1491,8 +1491,10 @@ No root, works on any controller (2026-11-26):
   time): SES enclosure slot (`enclosure_device:*` link), SAS end device
   `bay_identifier` (mpt3sas, only with a non-zero enclosure id), NVMe PCIe
   slot, USB port, as extra Location rows. Never controller phy/port
-  numbers as bays: cabling decides (this host's PERC: slot = (phy+4) mod 8).
-  Behind MegaRAID/Smart Array nothing shows (the firmware hides the backplane).
+  numbers as bays: cabling decides (the PERC host: slot = (phy+4) mod 8).
+  Behind MegaRAID, or a Smart Array in RAID mode, nothing shows (the
+  firmware hides the backplane). A Smart Array in HBA mode (`hpsa`) passes
+  the backplane's SES through, as on bitbunker.
 - **Locate** (`drives/locate.py`, `POST /api/drives/<guid>/locate
   {"action": "start"|"stop"}`): reads the block device in bursts for 60 s,
   so its activity light blinks a pattern of short and long pulses (S 0.5 s,
@@ -1544,9 +1546,29 @@ No root, works on any controller (2026-11-26):
   LED; disabled until writable, the setup hint shown in the submenu; any on → turns all
   off); the card's selection dot stays while either is on (steady cyan ring
   = locate, solid amber = fault; the activity blink takes precedence) and
-  its popover has a Bay LEDs section with per-LED toggles. Tested on
-  bitbunker (SAS3008 HBA → HP 12-bay backplane, SES "HP P840"): `locate`
-  lights the bay; slots 10/11 are sdk/sdj, not HCTL order.
+  its popover has a Bay LEDs section with per-LED toggles.
+  Tested on bitbunker (2026-12-09), two enclosures:
+  - Internal: Smart Array P840 in HBA mode (`hpsa`, host7) → HP 12-bay
+    backplane, SES reports "HP P840", slots 1–12. `locate` lights the bay;
+    slots 10/11 hold sdk/sdj, so slot order isn't HCTL order.
+  - External JBOD: LSI SAS3008 (`mpt3sas`, host0) → EMC shelf (SES "EMC
+    ESES Enclosure", subenclosure "Ancho LCC", 15 slots, 0–14; drives in
+    1, 2, 5, 6, 8, 10–14). mpt3sas reports enclosure id 0x0 / bay 0 for
+    its drives, so SES is the only slot source there.
+  - **SES bind can fail when the enclosure powers on after the host**: the
+    JBOD was off since bitbunker's boot and turned on with it running; the
+    ses driver's probe got no configuration page ("Failed to get
+    diagnostic page 0x1", "Failed to bind enclosure -19"), so no
+    /sys/class/enclosure entry and no slot links. Page 1 answered fine
+    afterwards (`sg_ses -p 0x1`, after one unit attention). Re-binding the
+    ses driver does NOT retry: the enclosure is built by the scsi_device
+    class interface (`ses_intf_add`), which only runs when the SCSI device
+    is added. Fix: delete the enclosure's SCSI device and rescan its target
+    (`echo 1 > /sys/bus/scsi/devices/H:C:T:L/delete`, then `echo "C T L" >
+    /sys/class/scsi_host/hostH/scan`), touching only the enclosure, not the
+    drives. The udev rule then fires on the new enclosure as usual. Not
+    automated (seen once); if it recurs, a udev retry for an SES device left
+    without an enclosure is the next step.
 - **Not built — sudo helper**: a root-owned fixed-action
   `/usr/local/sbin/drivecheck-megaraid` (`list`; `locate start|stop <host>
   <did>`) with its own sudoers line, for MegaRAID slot numbers and real bay

@@ -14,8 +14,8 @@ gives them to the drivecheck group whenever an enclosure appears, so
 drivecheck writes them as itself: no sudo, nothing but these two LEDs.
 
 The LEDs belong to the slot, not the drive: one left on stays on for the next
-drive put in that bay. Behind a RAID controller (MegaRAID, Smart Array) there
-is no element, so no bay LEDs.
+drive put in that bay. Behind a RAID controller (MegaRAID, a Smart Array in
+RAID mode) there is no element, so no bay LEDs.
 
   locate  "find me": the bay's identify light (often blue, or a blink).
   fault   "replace me": the bay's fault light (often solid amber). Only ever
