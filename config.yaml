@@ -51,6 +51,11 @@ jobs:
   # serve as a job's "before" snapshot, e.g. the previous queued job's "after".
   # 0 always takes a new one. The "after" snapshot is always new.
   smart_snapshot_reuse_seconds: 300
+  # true refuses destructive tasks outright on a drive that belongs to an array,
+  # pool or encrypted volume nothing here is using (an exported ZFS pool, a
+  # stopped md array, ...); false asks to confirm each one. Turn it on where the
+  # arrays hold real data, e.g. a NAS. Drives in use are always refused.
+  protect_array_members: false
 
 self_tests:
   # Power-on hours a passed self-test counts as recent (the drive card's S and

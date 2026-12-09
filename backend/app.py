@@ -371,7 +371,7 @@ def drives():
             "is_mounted": state.attachment.is_mounted,
             # Array/pool membership and in-use findings, judged from the vitals
             # poll's storage facts (analysis.storage_membership).
-            "storage": storage_view(state.attachment.storage),
+            "storage": storage_view(state.attachment.storage, bool(cfg.get("jobs.protect_array_members"))),
             "label": state.label,
             "bay": state.bay,
             "locked": state.locked,
@@ -1157,6 +1157,8 @@ def _storage_refusals(contexts, storage_ack: dict):
                 "; ".join(f"{g[:8]} {c.refusal}" for g, c in refused.items()))
     return jsonify({
         "error": ("one or more drives are in use" if in_use
+                  else "one or more drives belong to an array, pool or encrypted volume, which this host protects"
+                  if any(c.members_protected for c in refused.values())
                   else "one or more drives belong to an array, pool or encrypted volume — confirm to erase them"),
         "storage": {guid: check.to_dict() for guid, check in checks.items()},
         "refused_guids": list(refused),

@@ -81,16 +81,24 @@ export function LockWarning({ count }: { count: number }) {
 }
 
 /** Destructive targets that are in use (refused) or belong to an array (an
- *  extra confirmation per array), from each drive's latest storage read. The
+ *  extra confirmation per array, or refused when the host protects array
+ *  members), from each drive's latest storage read. The
  *  confirm pop-up reads them again, fresh. */
 export function StorageWarning({ targets }: { targets: Drive[] }) {
   const path = (d: Drive) => d.block_device ?? d.device
   const inUse = targets.filter(d => d.storage?.tier === "in_use").map(path)
-  const members = targets.filter(d => d.storage?.tier === "member").map(path)
-  if (inUse.length === 0 && members.length === 0) return null
+  const isMember = (d: Drive) => d.storage?.tier === "member"
+  const guarded = targets.filter(d => isMember(d) && d.storage?.members_protected).map(path)
+  const members = targets.filter(d => isMember(d) && !d.storage?.members_protected).map(path)
+  if (inUse.length === 0 && guarded.length === 0 && members.length === 0) return null
   return (
     <div className="rt-lock-warning">
       {inUse.length > 0 && <div>{inUse.join(", ")} {inUse.length === 1 ? "is" : "are"} in use — a destructive task will be refused.</div>}
+      {guarded.length > 0 && (
+        <div>
+          {guarded.join(", ")} {guarded.length === 1 ? "belongs" : "belong"} to an array, pool or encrypted volume, which this host protects — a destructive task will be refused.
+        </div>
+      )}
       {members.length > 0 && (
         <div>
           {members.join(", ")} {members.length === 1 ? "belongs" : "belong"} to an array, pool or encrypted volume — you'll be asked to confirm each one.

@@ -171,6 +171,19 @@ def test_refusal_and_acknowledgement():
     assert refusal_reason(data) is None
 
 
+def test_protected_members_refuse_whatever_is_acknowledged():
+    found = classify(facts(disk(), part(**ZFS_SDI1)))
+    assert refusal_reason(found, [found[0].key], protect_members=True) == (
+        "belongs to ZFS pool 'basin' on sdi1 (pool not imported on this host)"
+        " — array members are protected on this host (jobs.protect_array_members)")
+    in_use = classify(facts(disk(), part(**ZFS_SDI1), imported_zfs_pools=["basin"]))
+    assert refusal_reason(in_use, protect_members=True).startswith("is in use:")
+    data = classify(facts(disk("sde"), part("sde1", fs_type="ntfs")))
+    assert refusal_reason(data, protect_members=True) is None
+    assert storage_view(facts(disk(), part(**ZFS_SDI1)), protect_members=True)["members_protected"]
+    assert not storage_view(facts(disk("sde"), part("sde1", fs_type="ntfs")), protect_members=True)["members_protected"]
+
+
 def test_storage_view_shape():
     view = storage_view(facts(disk(), part(**ZFS_SDI1)))
     assert view["tier"] == MEMBER

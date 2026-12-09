@@ -280,7 +280,7 @@ describe('RunTaskTab', () => {
 
       const check = (...findings: StorageFinding[]): StorageCheck => ({
         tier: findings[0]?.tier ?? null, findings, refusal: null,
-        in_use: findings.some(f => f.tier === 'in_use'),
+        in_use: findings.some(f => f.tier === 'in_use'), members_protected: false,
         unacknowledged: findings.filter(f => f.tier === 'member').map(f => f.key),
         read_at: '2026-12-01T00:00:00+00:00',
       })
@@ -396,6 +396,26 @@ describe('RunTaskTab', () => {
         expect(within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' })).toBeDisabled()
         expect(within(dialog).queryByLabelText('Partitions')).not.toBeInTheDocument()
         expect(onRun).not.toHaveBeenCalled()
+      })
+
+      it('refuses an array member when the host protects them, with nothing to acknowledge', async () => {
+        const onRun = await renderWith({ d1: { ...check(MD, XFS), members_protected: true, unacknowledged: [] } })
+        const dialog = screen.getByRole('alertdialog')
+        expect(within(dialog).getByRole('alert')).toHaveTextContent(
+          '/dev/sdb belongs to an array, pool or encrypted volume, and this host protects array members')
+        expect(within(dialog).getByRole('button', { name: 'Run Secure Erase (shred)' })).toBeDisabled()
+        expect(within(dialog).queryByLabelText('Partitions')).not.toBeInTheDocument()
+        expect(onRun).not.toHaveBeenCalled()
+      })
+
+      it('warns on the form that a protected member will be refused', async () => {
+        const drives = [makeDrive({ guid: 'd1', block_device: '/dev/sdb',
+          storage: { tier: 'member', findings: [MD], read_at: '2026-12-01T00:00:00+00:00', members_protected: true } })]
+        vi.mocked(fetch).mockImplementation(routeFetch({ '/api/operations': [SECURE_ERASE], '/api/recipes': [] }))
+        render(<RunTaskTab drives={drives} selected={['d1']} onRun={vi.fn()} onRunRecipe={vi.fn()} />)
+        await screen.findByRole('heading', { name: 'Secure Erase (shred)' })
+        expect(screen.getByText(/\/dev\/sdb belongs to an array, pool or encrypted volume, which this host protects — a destructive task will be refused/)).toBeInTheDocument()
+        expect(screen.queryByText(/you'll be asked to confirm/)).not.toBeInTheDocument()
       })
     })
   })

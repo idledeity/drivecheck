@@ -8,6 +8,7 @@ import pytest
 from drives import storage_guard
 from drives.drive_models import DriveContext, DriveDescriptor
 from drives.storage_stack import read_storage_facts
+from settings import cfg
 
 LAB = Path(__file__).parent / "fixtures" / "storage"
 
@@ -54,11 +55,27 @@ def test_in_use_refuses_whatever_is_acknowledged(lab):
     assert again.refusal.startswith("is in use: md RAID array 'md127' on sdi1")
 
 
+def test_protected_members_refuse_whatever_is_acknowledged(lab, monkeypatch):
+    monkeypatch.setitem(cfg._values, "jobs.protect_array_members", True)
+    lab("lab_dormant")
+    keys = storage_guard.check_destructive(_context("sdi")).unacknowledged
+    check = storage_guard.check_destructive(_context("sdi"), keys)
+    assert check.members_protected and not check.in_use
+    assert "array members are protected on this host" in check.refusal
+
+
+def test_in_use_is_not_reported_as_protected(lab, monkeypatch):
+    monkeypatch.setitem(cfg._values, "jobs.protect_array_members", True)
+    lab("lab_active")
+    check = storage_guard.check_destructive(_context("sdi"))
+    assert check.in_use and not check.members_protected
+
+
 def test_to_dict_shape(lab):
     lab("lab_dormant")
     d = storage_guard.check_destructive(_context("sdb")).to_dict()
     assert d["tier"] == "member"
-    assert set(d) == {"tier", "findings", "refusal", "in_use", "unacknowledged", "layout", "read_at"}
+    assert set(d) == {"tier", "findings", "refusal", "in_use", "members_protected", "unacknowledged", "layout", "read_at"}
     assert [e["device"] for e in d["layout"]["entries"] if e["kind"] == "partition"] == [f"sdb{i}" for i in range(1, 7)]
     assert d["findings"][0]["kind"] == "md RAID array"
 

@@ -22,7 +22,8 @@ interface Props {
 // the drive count has to be typed, so a stray Enter can't confirm a mass erase.
 //
 // It also checks what's on each drive (POST /api/drives/storage-check) and
-// lists it under the drive. A drive in use can't be erased at all. A drive
+// lists it under the drive. A drive in use can't be erased at all, nor can an
+// array member on a host that protects them (jobs.protect_array_members). A drive
 // that belongs to an array, pool or encrypted volume is erased only when the
 // user goes ahead anyway: its members are sent as storage_ack (the server
 // refuses without).
@@ -38,11 +39,13 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
 
   const checks = storage.status === "done" ? storage.checks : {}
   const inUse = targets.filter(d => checks[d.guid]?.in_use)
-  // The array members each drive needs acknowledged. None on a drive in use:
+  const protectedMembers = targets.filter(d => checks[d.guid]?.members_protected)
+  const blocked = inUse.length + protectedMembers.length > 0
+  // The array members each drive needs acknowledged. None on a blocked drive:
   // it can't be erased either way.
   const memberFindings = (d: Drive): StorageFinding[] => {
     const c = checks[d.guid]
-    if (!c || c.in_use) return []
+    if (!c || c.in_use || c.members_protected) return []
     return c.findings.filter(f => f.tier === "member" && c.unacknowledged.includes(f.key))
   }
   const members = targets.flatMap(memberFindings)
@@ -55,7 +58,7 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
   const needsTyped = askDrives || askParts
   const drivesOk = typedDrives.trim() === String(targets.length)
   const partsOk = typedParts.trim() === String(partitions)
-  const canRun = checked && inUse.length === 0 && (!askDrives || drivesOk) && (!askParts || partsOk)
+  const canRun = checked && !blocked && (!askDrives || drivesOk) && (!askParts || partsOk)
 
   const run = () => {
     if (!canRun) return
@@ -109,7 +112,14 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
             Unmount, stop or close what's listed first.
           </p>
         )}
-        {needsTyped && inUse.length === 0 && (
+        {protectedMembers.length > 0 && (
+          <p className="dcf-blocked" role="alert">
+            {protectedMembers.map(drivePath).join(", ")} {protectedMembers.length === 1 ? "belongs" : "belong"} to an
+            array, pool or encrypted volume, and this host protects array members
+            (<code>jobs.protect_array_members</code> in the config file).
+          </p>
+        )}
+        {needsTyped && !blocked && (
           <div className="dcf-summary">
             {members.length > 0 && (
               <p className="dcf-explain">
@@ -124,7 +134,7 @@ export default function DestructiveConfirmDialog({ name, targets, onConfirm, onC
           </div>
         )}
         <div className="restart-confirm-actions dcf-actions">
-          {needsTyped && inUse.length === 0 && (
+          {needsTyped && !blocked && (
             <div className="dcf-typed">
               <div className="dcf-typed-line">
                 <span className="dcf-typed-text">Confirm {askDrives && askParts ? "counts" : "count"} to continue</span>

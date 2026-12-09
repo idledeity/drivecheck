@@ -14,7 +14,8 @@ Three tiers, worst first:
           here holds it: an exported or foreign ZFS pool, a stopped md array,
           an inactive LVM PV, firmware RAID metadata, a locked LUKS volume.
           Wiping it can destroy an array that lives elsewhere or is degraded.
-          Refused unless the request acknowledges each member finding by key.
+          Refused unless the request acknowledges each member finding by key,
+          or outright when the host protects members (protect_members).
   data    An ordinary filesystem or a partition table, not in use. Worth a
           warning in the confirmation, nothing more — vetting used drives
           often means wiping exactly these.
@@ -90,8 +91,10 @@ def unacknowledged_members(findings: list[StorageFinding], acknowledged: set[str
     return [f for f in findings if f.tier == MEMBER and f.key not in ack]
 
 
-def storage_view(facts: StorageFacts | None) -> dict | None:
-    """The API shape: {tier, findings, layout, read_at}. None before the first read."""
+def storage_view(facts: StorageFacts | None, protect_members: bool = False) -> dict | None:
+    """The API shape: {tier, findings, layout, read_at, members_protected}. None
+    before the first read. members_protected: the drive has member findings and
+    the host refuses those outright (jobs.protect_array_members)."""
     from analysis.storage_layout import storage_layout  # it builds on this module
     if facts is None:
         return None
@@ -101,15 +104,20 @@ def storage_view(facts: StorageFacts | None) -> dict | None:
         "findings": [asdict(f) for f in findings],
         "layout": storage_layout(facts, findings),
         "read_at": clock.iso(facts.read_at),
+        "members_protected": protect_members and any(f.tier == MEMBER for f in findings),
     }
 
 
-def refusal_reason(findings: list[StorageFinding], acknowledged=None) -> str | None:
+def refusal_reason(findings: list[StorageFinding], acknowledged=None, protect_members: bool = False) -> str | None:
     """Why a destructive operation must not run, or None. in_use always refuses;
-    a member refuses unless acknowledged."""
+    a member refuses unless acknowledged, or whatever is acknowledged when
+    protect_members is set."""
     in_use = [f for f in findings if f.tier == IN_USE]
     if in_use:
         return "is in use: " + "; ".join(describe(f) for f in in_use)
+    if protect_members and (members := [f for f in findings if f.tier == MEMBER]):
+        return ("belongs to " + "; ".join(describe(f) for f in members)
+                + " — array members are protected on this host (jobs.protect_array_members)")
     members = unacknowledged_members(findings, acknowledged)
     if members:
         return "belongs to " + "; ".join(describe(f) for f in members)

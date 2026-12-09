@@ -452,6 +452,8 @@ export type DriveStorage = {
   findings: StorageFinding[]
   layout?: StorageLayout
   read_at: string
+  /** It has member findings and the host refuses those outright (jobs.protect_array_members). */
+  members_protected?: boolean
 }
 
 /** POST /api/drives/storage-check, per drive: a fresh read, as a destructive request gets it. */
@@ -460,6 +462,8 @@ export type StorageCheck = {
   findings: StorageFinding[]
   refusal: string | null
   in_use: boolean
+  /** An array member the host refuses outright (jobs.protect_array_members): no acknowledging it. */
+  members_protected: boolean
   /** Member keys still to acknowledge. */
   unacknowledged: string[]
   layout?: StorageLayout
