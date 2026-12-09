@@ -628,3 +628,24 @@ def test_only_disks_are_listed_from_sys_block(monkeypatch, tmp_path):
             (tmp_path / name / "device").mkdir()
     monkeypatch.setattr(drive_collector, "_SYS_BLOCK", str(tmp_path))
     assert drive_collector._disks_in_sysfs() == {"sda", "nvme0n1"}
+
+
+def test_vitals_rows_are_buffered_and_written_together(monkeypatch):
+    from datetime import UTC, datetime
+    from drives.drive_models import DriveIOActivity
+    collector, _ = _tiered(monkeypatch)
+    state = collector._drive_states["g1"]
+    collector._vitals_probes = [SimpleNamespace(run=lambda v, _s: replace(v, temp=30, io=DriveIOActivity()))]
+    batches = []
+    real = db.record_vitals_many
+    monkeypatch.setattr(db, "record_vitals_many", lambda rows: (batches.append(len(rows)), real(rows)))
+    for at in (1000.0, 1010.0, 1020.0):
+        monkeypatch.setattr("system_utils.clock.now", lambda at=at: datetime.fromtimestamp(at, UTC))
+        collector._run_vitals(state, at)
+    assert batches == []                    # nothing written per reading
+    collector._flush_vitals()
+    assert batches == [3]                   # one transaction for all three
+    collector._flush_vitals()
+    assert batches == [3, 0]                # an empty buffer writes nothing (record_vitals_many returns early)
+    with db._connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM drive_vitals").fetchone()[0] == 3

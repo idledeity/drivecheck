@@ -99,6 +99,13 @@ _ROLLUP_INTERVAL = 60
 # A minute is rolled up only once this long has passed since it ended, so a
 # vitals row that is still being recorded when the minute ends isn't left out.
 _ROLLUP_GRACE = 60
+# Seconds between writes of buffered vitals rows. Each drive's vitals row
+# arrives on its own staggered schedule; written as they come, every row would
+# be its own commit (14 drives: 1.4 a second, on what is often the OS's SSD).
+# Buffered, they're one commit per interval. A crash loses at most this much;
+# it must stay under _ROLLUP_GRACE so a minute's rows are written before it's
+# rolled up.
+_VITALS_FLUSH_INTERVAL = 10
 
 
 
@@ -294,6 +301,10 @@ class Collector:
         # None until the first rollup tick reads it from the database.
         self._rollup_from: str | None = None
         self._rollup_due: float = time.time()
+        # Vitals rows waiting for the next write (see _VITALS_FLUSH_INTERVAL),
+        # guarded by self._lock.
+        self._vitals_buffer: list[tuple] = []
+        self._vitals_flush_due: float = time.time() + _VITALS_FLUSH_INTERVAL
         # Per-drive, per-channel ("telemetry", "snapshot", "vitals") next-due times,
         # epoch seconds. Collector-internal scheduling state, not part of DriveState.
         self._schedules: dict[str, dict[str, float]] = {}
@@ -344,6 +355,7 @@ class Collector:
         self._stop_event.set()
         self._thread.join(timeout=5)
         self._executor.shutdown(wait=False)
+        self._flush_vitals()
 
     def wait_for_scan(self) -> None:
         """Block until the first drive scan has completed.
@@ -524,6 +536,10 @@ class Collector:
             )
             db.set_last_pruned_at(clock.iso(clock.from_timestamp(now)))
             self._prune_due = now + _PRUNE_INTERVAL
+
+        if now >= self._vitals_flush_due:
+            self._flush_vitals()
+            self._vitals_flush_due = now + _VITALS_FLUSH_INTERVAL
 
         if now >= self._rollup_due:
             self._rollup_vitals(now)
@@ -810,10 +826,19 @@ class Collector:
                 self._last_io_at[state.context.guid] = (
                     vitals.captured_at.timestamp() if busy else self._last_io_at.get(state.context.guid, 0.0)
                 )
-
-        db.record_vitals(state.context.guid, clock.iso(vitals.captured_at), vitals.temp, vitals.temp_source, vitals.io)
+            self._vitals_buffer.append(
+                (state.context.guid, clock.iso(vitals.captured_at), vitals.temp, vitals.temp_source, vitals.io))
         drive_type = state.traits.drive_type.value if state.traits.drive_type else None
         notify.vitals_read(state.context.guid, vitals.temp, drive_type)
+
+    def _flush_vitals(self) -> None:
+        """Write the buffered vitals rows in one transaction."""
+        with self._lock:
+            rows, self._vitals_buffer = self._vitals_buffer, []
+        try:
+            db.record_vitals_many(rows)
+        except Exception:
+            logger.exception("could not write %d vitals row(s)", len(rows))
 
     def _reconcile_descriptors(self, descriptors: list[DriveDescriptor], now: float) -> None:
         """Partition scan results into known/unknown, discover new drives, and remove gone ones.

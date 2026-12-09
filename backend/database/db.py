@@ -519,19 +519,28 @@ def record_vitals(
     io: DriveIOActivity,
 ) -> None:
     """Record a vitals reading — cheap temp + IO activity at this point in time."""
-    logger.debug("recording vitals for drive %s: temp_c=%s source=%s", guid, temp_c, temp_source)
+    record_vitals_many([(guid, captured_at, temp_c, temp_source, io)])
+
+
+def record_vitals_many(rows: list[tuple[str, str, int | None, str | None, DriveIOActivity]]) -> None:
+    """Record vitals readings, (guid, captured_at, temp_c, temp_source, io)
+    each, in one transaction: one commit for a batch rather than one per row."""
+    if not rows:
+        return
+    logger.debug("recording %d vitals row(s)", len(rows))
     with _connection() as conn:
-        conn.execute(
+        conn.executemany(
             """
             INSERT INTO drive_vitals (
                 drive_guid, captured_at, temp_c, temp_source,
                 read_iops, write_iops, read_bytes_per_sec, write_bytes_per_sec, busy_pct
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (
-                guid, captured_at, temp_c, temp_source,
-                io.read_iops, io.write_iops, io.read_bytes_per_sec, io.write_bytes_per_sec, io.busy_pct,
-            ),
+            [
+                (guid, captured_at, temp_c, temp_source,
+                 io.read_iops, io.write_iops, io.read_bytes_per_sec, io.write_bytes_per_sec, io.busy_pct)
+                for guid, captured_at, temp_c, temp_source, io in rows
+            ],
         )
 
 
