@@ -268,9 +268,10 @@ def test_a_failed_first_scan_still_counts_as_scanned(monkeypatch):
     assert collector.get_drive_states() == []
 
 
-def test_smartctl_scan_probe_raises_on_a_timed_out_scan(monkeypatch):
+def test_smartctl_scan_probe_raises_on_a_timed_out_scan(monkeypatch, tmp_path):
     import pytest
     from drives.collector.probes.scan import smartctl_scan
+    monkeypatch.setattr(smartctl_scan, "_SYS_BLOCK", str(tmp_path))  # no unscanned disks to read
     monkeypatch.setattr(smartctl_scan.smartctl, "scan", lambda: {})
     with pytest.raises(RuntimeError):
         smartctl_scan.run()
