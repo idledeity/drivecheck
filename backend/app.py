@@ -42,6 +42,7 @@ from analysis.drive_info import build_drive_info
 from analysis.storage_membership import storage_view
 from drives.storage_guard import check_destructive
 from drives.storage_stack import reread_partitions
+from drives.bay_leds import LEDS as BAY_LEDS, BayLedError, bay_leds, set_bay_led
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
 from database import db
@@ -379,6 +380,8 @@ def drives():
             "bay": state.bay,
             "locked": state.locked,
             "locate": _locate_status(ctx.guid),
+            # The bay's own locate/fault LEDs (SES), None outside an enclosure slot.
+            "bay_leds": bay_leds(ctx.block_device),
             "first_seen": state.first_seen,
             "vitals": {
                 "temp": vitals.temp,
@@ -438,6 +441,25 @@ def locate_drive(guid):
         except LocateError as e:
             return jsonify({"error": str(e)}), 409
     return jsonify({"guid": guid, "locate": _locate_status(guid)})
+
+
+@app.route("/api/drives/<guid>/bay-led", methods=["POST"])
+def set_drive_bay_led(guid):
+    """Turn the bay's locate or fault LED on or off ({"led": "locate" |
+    "fault", "on": bool}); the bay's LEDs after. 409 when the drive has no
+    bay LED, drivecheck may not set it, or the enclosure refuses."""
+    body = request.get_json() or {}
+    led, on = body.get("led"), body.get("on")
+    if led not in BAY_LEDS or not isinstance(on, bool):
+        return jsonify({"error": "'led' must be 'locate' or 'fault' and 'on' a boolean"}), 400
+    state = next((s for s in collector.get_drive_states() if s.context.guid == guid), None)
+    if state is None:
+        return jsonify({"error": "unknown drive"}), 404
+    try:
+        leds = set_bay_led(state.context.block_device, led, on)
+    except BayLedError as e:
+        return jsonify({"error": str(e)}), 409
+    return jsonify({"guid": guid, "bay_leds": leds})
 
 
 @app.route("/api/drives/<guid>", methods=["PATCH"])

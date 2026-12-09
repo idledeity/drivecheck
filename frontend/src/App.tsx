@@ -12,7 +12,7 @@ import { JobsContext, type JobsContextValue } from "./jobsContext"
 import ConfirmProvider from "./ConfirmProvider"
 import { SmartReadContext, type SmartReadContextValue } from "./smartReadContext"
 import { NotificationsContext, type NotificationsContextValue } from "./notificationsContext"
-import type { Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState, StorageAck, StorageCheck } from "./types"
+import type { BayLed, BayLeds, Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState, StorageAck, StorageCheck } from "./types"
 import { driveColorOrder, driveStyles } from "./charts/drivePalette"
 import "./App.css"
 
@@ -410,6 +410,23 @@ export default function App() {
     )
   }
 
+  // Bay LEDs: the response carries the bay's LEDs after; a refusal (no
+  // permission, the enclosure said no) shows in the banner.
+  const handleBayLed = (guids: string[], led: BayLed, on: boolean) => {
+    guids.forEach(guid =>
+      fetch(`/api/drives/${guid}/bay-led`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ led, on }),
+      })
+        .then(r => r.json().then((body: { bay_leds?: BayLeds; error?: string }) => {
+          if (!r.ok) { setError(body.error ?? `Couldn't set the bay LED (HTTP ${r.status})`); return }
+          setDrives(prev => prev.map(d => d.guid === guid ? { ...d, bay_leds: body.bay_leds ?? null } : d))
+        }))
+        .catch(() => setError("Backend unavailable — retrying…"))
+    )
+  }
+
   const handleSetLocked = (guids: string[], locked: boolean) => {
     setDrives(prev => prev.map(d => guids.includes(d.guid) ? { ...d, locked } : d))
     guids.forEach(guid =>
@@ -511,6 +528,7 @@ export default function App() {
                 menuOpen={contextMenu !== null}
                 trendStyle={trendStyles[d.guid]}
                 onLocate={action => handleLocate([d.guid], action)}
+                onBayLed={(led, on) => handleBayLed([d.guid], led, on)}
               />
             ))}
           </div>
@@ -525,6 +543,7 @@ export default function App() {
           onSetLocked={handleSetLocked}
           onRename={handleRename}
           onLocate={handleLocate}
+          onBayLed={handleBayLed}
           onRunTask={setRunTaskGuids}
           activeJobs={contextMenu.guids.map(g => activeJobMap.get(g)).filter((j): j is Job => j !== undefined)}
         />

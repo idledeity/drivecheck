@@ -1139,7 +1139,8 @@ ORDER BY captured_at
 - Downsampling for long-range chart queries
 - External probe directory (user probes live in project `drive_collector/probes/` for now)
 - Controller-aware or thermal job scheduling
-- Bay locate LEDs / slot detection behind RAID controllers (needs root: a
+- Bay locate LEDs / slot detection behind RAID controllers (SES enclosures
+  on a plain HBA are done: see Locate & bays; RAID needs root: a
   fixed-action sudo helper is designed — see Locate & bays)
 
 ---
@@ -1524,7 +1525,28 @@ No root, works on any controller (2026-11-26):
   health bar was too much for locate; its CSS stays as an unused
   `bar-flash-on/off` card modifier, for alerts such as Critical health).
   Started and stopped from the drive
-  context menu ("Locate drive(s)" / "Stop locating").
+  context menu's Locate submenu ("Blink activity light" / "Stop blinking").
+- **Bay LEDs** (`drives/bay_leds.py`, SES only; user 2026-12-09: a separate
+  action from Locate, which stays the activity blink): a drive in an SES
+  enclosure slot has the slot's `locate` and `fault` files (reading or
+  writing one is an SES command to the enclosure, ~2 ms, no drive I/O).
+  `/api/drives` `bay_leds`: `{locate, fault, writable}` (an LED null when
+  the slot lacks it or the enclosure didn't answer), null outside a slot.
+  `POST /api/drives/<guid>/bay-led {"led": "locate"|"fault", "on": bool}`
+  → `{guid, bay_leds}`; 409 no slot / not allowed / enclosure refused. No
+  sudo: `scripts/install-bay-leds.sh` (also step 6 of setup-dev-env.sh)
+  installs a udev rule + `/usr/local/sbin/drivecheck-bay-leds` that give
+  just those two files to the `drivecheck` group whenever an enclosure
+  appears (the rule fires before the slots exist, so the helper waits for
+  them). Both LEDs stay on until turned off and belong to the slot, not the
+  drive. Fault is only ever set by the user (no automatic fault LED).
+  UI: the drive menu's Locate submenu, "Light / Turn off bay locate|fault LED" (drives with that
+  LED; disabled until writable, the setup hint shown in the submenu; any on → turns all
+  off); the card's selection dot stays while either is on (steady cyan ring
+  = locate, solid amber = fault; the activity blink takes precedence) and
+  its popover has a Bay LEDs section with per-LED toggles. Tested on
+  bitbunker (SAS3008 HBA → HP 12-bay backplane, SES "HP P840"): `locate`
+  lights the bay; slots 10/11 are sdk/sdj, not HCTL order.
 - **Not built — sudo helper**: a root-owned fixed-action
   `/usr/local/sbin/drivecheck-megaraid` (`list`; `locate start|stop <host>
   <did>`) with its own sudoers line, for MegaRAID slot numbers and real bay

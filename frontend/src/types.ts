@@ -388,6 +388,9 @@ export type Drive = {
   /** Locate (blinking the activity light by reading in bursts), if running
    *  or recently ended early. */
   locate: LocateStatus | null
+  /** The bay's own locate/fault LEDs (SES enclosure slot), null when the
+   *  drive isn't in one. */
+  bay_leds: BayLeds | null
   /** What's on the drive: partitions, filesystems, arrays; null before the first read. */
   storage: DriveStorage | null
 }
@@ -476,6 +479,17 @@ export type StorageCheck = {
 
 /** Acknowledged member keys per drive guid, sent with a destructive request. */
 export type StorageAck = Record<string, string[]>
+
+/** backend drives/bay_leds.py: whether each of the bay's LEDs is requested
+ *  on (null: the slot has no such control, or the enclosure didn't answer),
+ *  and whether DriveCheck may set them (scripts/install-bay-leds.sh). */
+export interface BayLeds {
+  locate: boolean | null
+  fault: boolean | null
+  writable: boolean
+}
+
+export type BayLed = "locate" | "fault"
 
 export type LocateStatus =
   | {

@@ -68,6 +68,7 @@ export function makeDrive(overrides: Partial<Drive> = {}): Drive {
     first_seen: "2026-01-01T00:00:00",
     bay: null,
     locate: null,
+    bay_leds: null,
     storage: null,
     ...overrides,
   }

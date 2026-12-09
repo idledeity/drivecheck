@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import type { Drive, Job } from "./types"
+import type { BayLed, Drive, Job } from "./types"
+import { BAY_LED_SETUP_HINT } from "./bayLeds"
 import { useJobs } from "./jobsContext"
 import { useConfirm } from "./confirmContext"
 import { jobCancelConfirmation } from "./jobCancelConfirmation"
@@ -19,6 +20,8 @@ interface Props {
   onRename?: (guids: string[], label: string | null) => void
   /** Start or stop blinking these drives' activity lights (Locate). */
   onLocate?: (guids: string[], action: "start" | "stop") => void
+  /** Turn these drives' bay locate or fault LED on or off. */
+  onBayLed?: (guids: string[], led: BayLed, on: boolean) => void
   /** Opens the Run Task form for these drives; the menu closes first. */
   onRunTask?: (guids: string[]) => void
   /** The running (or next queued) job on each of the menu's drives that has one. */
@@ -31,7 +34,7 @@ const MENU_H = 180
 // How long a copy item says "Copied" before the menu closes itself.
 const COPIED_MS = 600
 
-export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLocked, onRename, onLocate, onRunTask, activeJobs = [] }: Props) {
+export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLocked, onRename, onLocate, onBayLed, onRunTask, activeJobs = [] }: Props) {
   const { cancelJob } = useJobs()
   const confirm = useConfirm()
   const { reading, readSmart } = useSmartRead()
@@ -128,6 +131,20 @@ export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLoc
     onLocate?.(guids, anyLocating ? "stop" : "start")
   }
 
+  // Bay LEDs: only drives in an enclosure slot with that LED. Turns them
+  // off when any is on, else on; disabled until DriveCheck may set them.
+  const bayItems = (["locate", "fault"] as const).map(led => {
+    const withLed = selectedDrives.filter(d => d.bay_leds && d.bay_leds[led] !== null)
+    const anyOn = withLed.some(d => d.bay_leds?.[led])
+    const writable = withLed.filter(d => d.bay_leds?.writable)
+    return { led, guids: writable.map(d => d.guid), shown: withLed.length > 0, anyOn, disabled: writable.length === 0 }
+  }).filter(item => item.shown)
+  const handleBayLed = (led: BayLed, targets: string[], on: boolean) => (e: React.MouseEvent) => {
+    e.stopPropagation()
+    onClose()
+    onBayLed?.(targets, led, on)
+  }
+
   // Says whether it worked in place of the item's text, then closes.
   const handleCopy = (field: DriveCopyField, text: string) => async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -207,11 +224,28 @@ export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLoc
           <button className="dc-ctx-item" onClick={handleReadSmart} disabled={toRead.length === 0} title={READ_SMART_TITLE}>
             {toRead.length === 0 ? "Reading SMART…" : "Read SMART now"}
           </button>
-          {onLocate && (
-            <button className="dc-ctx-item" onClick={handleLocate}
-              title={anyLocating ? undefined : "Blink the activity light for a minute in a short/long pattern, by reading the drive in bursts"}>
-              {anyLocating ? "Stop locating" : `Locate drive${guids.length > 1 ? "s" : ""}`}
-            </button>
+          {(onLocate || (onBayLed && bayItems.length > 0)) && (
+            <ContextSubmenu label="Locate">
+              {onBayLed && bayItems.some(item => item.disabled) && (
+                <span className="ctx-sub-note">{BAY_LED_SETUP_HINT}</span>
+              )}
+              {onLocate && (
+                <button className="dc-ctx-item" onClick={handleLocate}
+                  title={anyLocating ? undefined : "Blink the activity light for a minute in a short/long pattern, by reading the drive in bursts"}>
+                  {anyLocating ? "Stop blinking" : "Blink activity light"}
+                </button>
+              )}
+              {onBayLed && bayItems.map(({ led, guids: targets, anyOn, disabled }) => (
+                <button key={led} className="dc-ctx-item"
+                  onClick={handleBayLed(led, targets, !anyOn)}
+                  disabled={disabled}
+                  title={disabled ? undefined
+                    : led === "locate" ? "The bay's own identify light; stays on until turned off"
+                    : anyOn ? undefined : "The bay's \"replace this drive\" light; stays on, even for the next drive in the bay, until turned off"}>
+                  {`${anyOn ? "Turn off" : "Light"} bay ${led} LED`}
+                </button>
+              ))}
+            </ContextSubmenu>
           )}
           <button className="dc-ctx-item" onClick={handleRenameClick}>
             Rename drive{guids.length > 1 ? "s" : ""}

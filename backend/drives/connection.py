@@ -84,7 +84,7 @@ def bay_facts(block_device: str | None, sysfs: Path = SYSFS) -> dict:
       enclosure_slot        the slot number the enclosure reports for it
       enclosure_id          the enclosure's logical id (e.g. "0x500605b0...")
       enclosure_vendor / enclosure_model   the enclosure (SES device)
-      enclosure_locate      True if the slot has a locate control (root-only)
+      enclosure_locate      True if the slot has a locate control (drives.bay_leds)
       sas_bay / sas_enclosure_id   a SAS end device's bay_identifier and
                             enclosure_identifier (mpt3sas), when in an enclosure
       pcie_slot             the PCIe slot name an NVMe drive's function is in
@@ -100,12 +100,11 @@ def bay_facts(block_device: str | None, sysfs: Path = SYSFS) -> dict:
     facts: dict = {}
 
     # SES: the kernel links the drive's SCSI device to its enclosure element.
-    links = sorted(device_dir.glob(_ENCLOSURE_LINK + "*"))
-    if links:
-        link = links[0]
-        component = link.resolve()
+    element = _enclosure_element(device_dir)
+    if element:
+        name, component = element
         enclosure = component.parent
-        facts["enclosure_slot_name"] = link.name[len(_ENCLOSURE_LINK):]
+        facts["enclosure_slot_name"] = name
         facts["enclosure_slot"] = _read(component / "slot")
         facts["enclosure_id"] = _read(enclosure / "id")
         facts["enclosure_vendor"] = _read(enclosure / "device" / "vendor")
@@ -129,6 +128,28 @@ def bay_facts(block_device: str | None, sysfs: Path = SYSFS) -> dict:
     if usb_port:
         facts["usb_port"] = usb_port
     return {k: v for k, v in facts.items() if v not in (None, "")}
+
+
+def enclosure_element(block_device: str | None, sysfs: Path = SYSFS) -> Path | None:
+    """The sysfs directory of the SES enclosure element (slot) `block_device`
+    sits in, e.g. /sys/devices/.../enclosure/7:0:13:0/ArrayElement0004, or
+    None when no enclosure claims it."""
+    if not block_device:
+        return None
+    try:
+        device_dir = (sysfs / "block" / block_device / "device").resolve(strict=True)
+    except OSError:
+        return None
+    element = _enclosure_element(device_dir)
+    return element[1] if element else None
+
+
+def _enclosure_element(device_dir: Path) -> tuple[str, Path] | None:
+    """(element name, element dir) from the disk's enclosure_device:* link."""
+    links = sorted(device_dir.glob(_ENCLOSURE_LINK + "*"))
+    if not links:
+        return None
+    return links[0].name[len(_ENCLOSURE_LINK):], links[0].resolve()
 
 
 def _pci_slot(pci_address: str, sysfs: Path) -> str | None:

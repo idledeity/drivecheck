@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { IconAlertOctagon, IconAlertTriangle, IconArrowDown, IconArrowUp, IconClock, IconLoader2, IconServer, IconStack2, IconTemperature } from "@tabler/icons-react"
-import type { Drive, Job } from "./types"
+import type { BayLed, Drive, Job } from "./types"
 import { SIGNALS, DEFAULT_FOOTER_SIGNALS, estimatedPowerOn } from "./signals"
 import SignalValue from "./SignalValue"
 import { formatCapacity, formatDuration, formatRelativeTime, formatThroughput, jobResultText } from "./format"
 import AsOf from "./AsOf"
 import SelfTestLights, { SelfTestPopover } from "./SelfTestLights"
 import LocateLight, { LocatePopover } from "./LocateLight"
+import { showsLocateLight } from "./bayLeds"
 import { useLocatePhase } from "./locatePhase"
 import { useSmartRead } from "./smartReadContext"
 import { isStale, useNow } from "./useNow"
@@ -57,6 +58,8 @@ interface Props {
   trendStyle?: SeriesStyle
   /** Start or stop blinking this drive's activity light (Locate). */
   onLocate?: (action: "start" | "stop") => void
+  /** Turn the bay's locate or fault LED on or off. */
+  onBayLed?: (led: BayLed, on: boolean) => void
 }
 
 // How long the pointer has to sit still over a trigger before the hover
@@ -65,7 +68,7 @@ interface Props {
 // incidental mouse pass-through on the way to somewhere else on the card.
 const HOVER_DELAY_MS = 400
 
-export default function DriveCard({ drive, selected, onSelect, onSelectToggle, onContextMenu, footerSignals, job, queuedJobs, newResults = [], lastTask = [], menuOpen = false, trendStyle = DEFAULT_TREND_STYLE, onLocate }: Props) {
+export default function DriveCard({ drive, selected, onSelect, onSelectToggle, onContextMenu, footerSignals, job, queuedJobs, newResults = [], lastTask = [], menuOpen = false, trendStyle = DEFAULT_TREND_STYLE, onLocate, onBayLed }: Props) {
   const health  = healthDisplay(drive.health_status)
   const tempHot = drive.signal_flags?.temp === "warn"
   const sigMap  = footerSignals ?? DEFAULT_FOOTER_SIGNALS
@@ -165,7 +168,7 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
       <div className="dc-pop-trend"><DriveTrendPopover drive={drive} style={trendStyle} metric="health" /></div>
     </>,
     tests: <SelfTestPopover drive={drive} reading={smartReading} />,
-    locate: <LocatePopover drive={drive} onLocate={onLocate} />,
+    locate: <LocatePopover drive={drive} onLocate={onLocate} onBayLed={onBayLed} />,
     storage: drive.storage && (
       <div className="dc-storage-pop">
         <div className="dc-pop-head">
@@ -266,8 +269,8 @@ export default function DriveCard({ drive, selected, onSelect, onSelectToggle, o
     >
       {/* Row 1: name + badge */}
       <div className="dc-r1">
-        {drive.locate
-          ? <div className="dc-sel-btn dc-sel-locate" {...pop.trigger("locate")}><LocateLight locate={drive.locate} phase={locatePhase} /></div>
+        {showsLocateLight(drive)
+          ? <div className="dc-sel-btn dc-sel-locate" {...pop.trigger("locate")}><LocateLight locate={drive.locate} phase={locatePhase} bayLeds={drive.bay_leds} /></div>
           : <div className="dc-sel-btn" />}
         <div ref={idFadeRef} className={`dc-r1-id${idFaded ? " dc-edge-fade" : ""}`}>
           {(drive.white_label ?? drive.manufacturer_short) && <span className="dc-mfr">{drive.white_label ?? drive.manufacturer_short}</span>}

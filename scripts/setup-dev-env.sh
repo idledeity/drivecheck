@@ -8,7 +8,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-echo "=== [1/5] System packages ==="
+echo "=== [1/6] System packages ==="
 sudo apt update
 sudo apt install -y \
   python3 python3-pip python3-venv \
@@ -19,25 +19,25 @@ sudo apt install -y \
   curl
 
 echo ""
-echo "=== [2/5] Node.js 22 (LTS) via NodeSource ==="
+echo "=== [2/6] Node.js 22 (LTS) via NodeSource ==="
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt install -y nodejs
 node --version
 npm --version
 
 echo ""
-echo "=== [3/5] Python venv + backend deps ==="
+echo "=== [3/6] Python venv + backend deps ==="
 python3 -m venv "$REPO_DIR/backend/.venv"
 "$REPO_DIR/backend/.venv/bin/pip" install --upgrade pip
 "$REPO_DIR/backend/.venv/bin/pip" install flask pyyaml ruamel.yaml pytest pytest-cov
 
 echo ""
-echo "=== [4/5] Frontend dependencies ==="
+echo "=== [4/6] Frontend dependencies ==="
 cd "$REPO_DIR/frontend"
 npm install
 
 echo ""
-echo "=== [5/5] Passwordless sudo for smartctl (drivecheck group) ==="
+echo "=== [5/6] Passwordless sudo for smartctl (drivecheck group) ==="
 # The backend shells out to `sudo smartctl` to read SMART data; without this
 # rule it would hang waiting for a password when invoked by the Flask server.
 # Granted to a group rather than this user directly so the same rule covers
@@ -69,6 +69,10 @@ EOF
 sudo visudo -cf "$SUDOERS_TMP"
 sudo install -m 440 -o root -g root "$SUDOERS_TMP" "$SUDOERS_FILE"
 rm -f "$SUDOERS_TMP"
+
+echo ""
+echo "=== [6/6] Bay locate/fault LEDs (drivecheck group) ==="
+"$REPO_DIR/scripts/install-bay-leds.sh"
 
 echo ""
 echo "============================================"

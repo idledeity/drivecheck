@@ -17,6 +17,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
   const onClose = vi.fn()
   const onRunTask = vi.fn()
   const onLocate = vi.fn()
+  const onBayLed = vi.fn()
   render(
     <JobsContext.Provider value={{ jobs: [], unseen: [], lastTasks: new Map(), cancelJob, moveJob: vi.fn(), cancelBatch: vi.fn(), moveBatch: vi.fn(), runOperation: vi.fn(), runRecipe: vi.fn(), markJobsSeen: vi.fn() }}>
       <SmartReadContext.Provider value={{ reading, readSmart }}>
@@ -28,6 +29,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
           onClose={onClose}
           onSetLocked={vi.fn()}
           onLocate={onLocate}
+          onBayLed={onBayLed}
           onRunTask={onRunTask}
           activeJobs={activeJobs}
         />
@@ -35,7 +37,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
       </SmartReadContext.Provider>
     </JobsContext.Provider>,
   )
-  return { cancelJob, onClose, onRunTask, readSmart, onLocate }
+  return { cancelJob, onClose, onRunTask, readSmart, onLocate, onBayLed }
 }
 
 describe('tasks group', () => {
@@ -182,10 +184,13 @@ describe('closing', () => {
   })
 })
 
+const openLocate = () => fireEvent.click(screen.getByRole('button', { name: 'Locate' }))
+
 describe('locate', () => {
   it('starts locating the menu\'s drives', () => {
     const { onLocate, onClose } = renderMenu([], ['guid-1', 'guid-2'])
-    fireEvent.click(screen.getByRole('button', { name: 'Locate drives' }))
+    openLocate()
+    fireEvent.click(screen.getByRole('button', { name: 'Blink activity light' }))
     expect(onClose).toHaveBeenCalled()
     expect(onLocate).toHaveBeenCalledWith(['guid-1', 'guid-2'], 'start')
   })
@@ -193,7 +198,49 @@ describe('locate', () => {
   it('stops when one of them is locating', () => {
     const locate = { active: true as const, started_at: '2026-11-26T12:00:00+00:00', ends_at: '2026-11-26T12:01:00+00:00', pattern: 'SSL', pulses: [[0, 0.3], [0.7, 0.3], [1.4, 0.9]] as [number, number][], cycle_s: 3.9, now: '2026-11-26T12:00:00+00:00' }
     const { onLocate } = renderMenu([], ['guid-1'], [makeDrive({ guid: 'guid-1', locate })])
-    fireEvent.click(screen.getByRole('button', { name: 'Stop locating' }))
+    openLocate()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop blinking' }))
     expect(onLocate).toHaveBeenCalledWith(['guid-1'], 'stop')
+  })
+})
+
+describe('bay LEDs', () => {
+  const leds = (locate: boolean | null, fault: boolean | null, writable = true) => ({ locate, fault, writable })
+
+  it('lights the bay locate LED of the drives that have one', () => {
+    const { onBayLed, onClose } = renderMenu([], ['guid-1', 'guid-2', 'guid-3'], [
+      makeDrive({ guid: 'guid-1', bay_leds: leds(false, false) }),
+      makeDrive({ guid: 'guid-2', bay_leds: leds(false, false) }),
+      makeDrive({ guid: 'guid-3' }),
+    ])
+    openLocate()
+    fireEvent.click(screen.getByRole('button', { name: 'Light bay locate LED' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(onBayLed).toHaveBeenCalledWith(['guid-1', 'guid-2'], 'locate', true)
+  })
+
+  it('turns them off when any is on', () => {
+    const { onBayLed } = renderMenu([], ['guid-1', 'guid-2'], [
+      makeDrive({ guid: 'guid-1', bay_leds: leds(false, true) }),
+      makeDrive({ guid: 'guid-2', bay_leds: leds(false, false) }),
+    ])
+    openLocate()
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off bay fault LED' }))
+    expect(onBayLed).toHaveBeenCalledWith(['guid-1', 'guid-2'], 'fault', false)
+  })
+
+  it('no items without an enclosure slot', () => {
+    renderMenu([], ['guid-1'])
+    openLocate()
+    expect(screen.queryByRole('button', { name: /bay .* LED/ })).toBeNull()
+    expect(screen.queryByText(/install-bay-leds/)).toBeNull()
+  })
+
+  it('disabled until DriveCheck may set them', () => {
+    renderMenu([], ['guid-1'], [makeDrive({ guid: 'guid-1', bay_leds: leds(false, null, false) })])
+    openLocate()
+    expect(screen.getByText(/install-bay-leds\.sh/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Light bay locate LED' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /bay fault LED/ })).toBeNull()
   })
 })

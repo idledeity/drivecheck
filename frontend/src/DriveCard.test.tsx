@@ -798,4 +798,33 @@ describe('locate', () => {
     expect(screen.getByText('DD Read Test is running on this drive.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
   })
+
+  it('a bay LED left on keeps the light on the card; its popover turns it off', () => {
+    const onBayLed = vi.fn()
+    const { container } = render(<DriveCard
+      drive={makeDrive({ bay_leds: { locate: true, fault: false, writable: true } })}
+      selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} onLocate={vi.fn()} onBayLed={onBayLed} />)
+    expect(container.querySelector('.dc-sel-locate .loc-led')).toHaveClass('loc-bay')
+    fireEvent.click(container.querySelector('.dc-sel-locate')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    expect(onBayLed).toHaveBeenCalledWith('locate', false)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(onBayLed).toHaveBeenCalledWith('fault', true)
+  })
+
+  it('a fault LED shows amber; without permission the popover says how to allow it', () => {
+    const { container } = render(<DriveCard
+      drive={makeDrive({ bay_leds: { locate: false, fault: true, writable: false } })}
+      selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} onBayLed={vi.fn()} />)
+    expect(container.querySelector('.dc-sel-locate .loc-led')).toHaveClass('loc-fault')
+    fireEvent.click(container.querySelector('.dc-sel-locate')!)
+    expect(screen.getByText(/install-bay-leds\.sh/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Turn (on|off)/ })).toBeNull()
+  })
+
+  it('bay LEDs off: no light on the card', () => {
+    const { container } = render(<DriveCard drive={makeDrive({ bay_leds: { locate: false, fault: false, writable: true } })}
+      selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} />)
+    expect(container.querySelector('.dc-sel-locate')).toBeNull()
+  })
 })

@@ -13,6 +13,9 @@
 .loc-off   { background: rgba(24, 196, 238, 0.25); }
 .loc-idle  { border: 1px solid var(--t5); }
 .loc-error { border: 1.5px solid var(--wa); }
+/* The bay's own LEDs, on until turned off: steady, never blinking. */
+.loc-bay   { border: 1.5px solid var(--cy2); background: rgba(24, 196, 238, 0.25); }
+.loc-fault { background: var(--wa); }
 
 .loc-pop { display: flex; flex-direction: column; gap: 5px; min-width: 220px; max-width: 280px; }
 .loc-pop-title {
@@ -32,3 +35,14 @@
 .loc-pop-text { font-size: 10.5px; color: var(--t3); line-height: 1.4; }
 .loc-pop-warn { font-size: 10.5px; color: var(--wa); line-height: 1.4; }
 .loc-pop-actions { display: flex; justify-content: flex-end; }
+.loc-pop-sub {
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid var(--bd);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--t3);
+}
+.loc-pop-row { display: flex; align-items: center; gap: 7px; font-size: 10.5px; min-height: 22px; }
+.loc-pop-row-label { color: var(--t2); }
+.loc-pop-row-state { color: var(--t4); flex: 1; }
