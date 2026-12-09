@@ -10,6 +10,7 @@ here. A helper for smartctl_telemetry, not a probe itself (no run()).
 
 import logging
 
+from drives.ata_endurance import endurance_used
 from drives.drive_models import AttributeFact, AttributeMetric, DriveType
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,8 @@ def parse_attributes(data: dict, drive_type: DriveType) -> list[AttributeFact]:
 
 
 def _ata_rows(data: dict) -> list[AttributeFact]:
-    """Full raw attribute dump from ata_smart_attributes.table — one row per entry."""
+    """Full raw attribute dump from ata_smart_attributes.table — one row per
+    entry — plus, for an SSD that reports it, its rated endurance used."""
     rows = []
     for entry in data.get("ata_smart_attributes", {}).get("table", []):
         attr_id = entry.get("id")
@@ -51,6 +53,16 @@ def _ata_rows(data: dict) -> list[AttributeFact]:
             # when_failed: "now" (at or below its threshold now), "past" (it
             # was once; "in_the_past" accepted too), or "" (never).
             drive_report={"now": "failed", "past": "past", "in_the_past": "past"}.get(entry.get("when_failed") or ""),
+        ))
+    # An SSD's rated endurance used, judged (and scored) like NVMe's.
+    used = endurance_used(data)
+    if used is not None:
+        rows.append(AttributeFact(
+            key="percentage_used",
+            label="Percentage Used",
+            value=f"{used.percent}%",
+            detail=f"From {used.source}",
+            metric=AttributeMetric("percentage_used", used.percent),
         ))
     return rows
 

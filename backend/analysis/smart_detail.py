@@ -29,6 +29,7 @@ from collections.abc import Iterable
 from analysis.health import active_scorer
 from analysis.severity import flag
 from analysis.smart_attributes import METRIC_RULES
+from drives.ata_endurance import endurance_used
 
 logger = logging.getLogger(__name__)
 
@@ -287,6 +288,12 @@ def _ata(data: dict) -> tuple[list[dict], dict, set[str]]:
         attr = by_id.get(attr_id)
         if attr is not None:
             fields.append(from_attr(group, key, label, attr["raw_value"], unit, attr_id, signal))
+
+    used = endurance_used(data)
+    if used is not None:
+        fields.append(_field("lifetime", "percentage_used", "Percentage used", used.percent, "percent",
+                             status=_metric_status("percentage_used", used.percent), source=used.source,
+                             detail="Of the drive's rated endurance", attribute_id=used.attribute_id))
 
     flying = by_id.get(240)
     if flying and flying["name"] == "Head_Flying_Hours":

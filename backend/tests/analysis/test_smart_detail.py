@@ -389,3 +389,25 @@ def test_sas_x_format_history(read_x):
     assert fields["grown_defects_during_cert"]["detail"] == "Formatted 5,190 power-on hours ago"
     other = {f["path"].split(".")[0] for f in build_smart_detail(read_x("netapp_x316_sas"))["other_fields"]}
     assert "scsi_format_status" not in other
+
+
+def test_ata_ssd_endurance_used_from_device_statistics():
+    data = {"device": {"protocol": "ATA"}, "ata_smart_attributes": {"table": []},
+            "ata_device_statistics": {"pages": [{"number": 7, "name": "Solid State Device Statistics", "table": [
+                {"offset": 8, "name": "Percentage Used Endurance Indicator", "value": 85,
+                 "flags": {"valid": True}}]}]}}
+    field = _fields(build_smart_detail(data))["percentage_used"]
+    assert (field["value"], field["unit"], field["status"]) == (85, "percent", "warn")
+    assert field["attribute_id"] is None
+
+
+def test_ata_ssd_endurance_used_links_its_attribute():
+    data = {"device": {"protocol": "ATA"}, "ata_smart_attributes": {"table": [
+        {"id": 202, "name": "Percent_Lifetime_Remain", "value": 97, "worst": 97, "thresh": 1,
+         "raw": {"value": 3, "string": "3"}}]}}
+    field = _fields(build_smart_detail(data))["percentage_used"]
+    assert (field["value"], field["status"], field["attribute_id"]) == (3, "ok", 202)
+
+
+def test_ata_hard_disk_has_no_endurance_field(read):
+    assert "percentage_used" not in _fields(build_smart_detail(read("exos_x16")))
