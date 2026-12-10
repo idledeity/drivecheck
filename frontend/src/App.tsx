@@ -12,6 +12,7 @@ import { JobsContext, type JobsContextValue } from "./jobsContext"
 import ConfirmProvider from "./ConfirmProvider"
 import { SmartReadContext, type SmartReadContextValue } from "./smartReadContext"
 import { NotificationsContext, type NotificationsContextValue } from "./notificationsContext"
+import LitBays from "./LitBays"
 import type { BayLed, BayLeds, Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState, StorageAck, StorageCheck } from "./types"
 import { driveColorOrder, driveStyles } from "./charts/drivePalette"
 import "./App.css"
@@ -71,6 +72,9 @@ function sortDrives(drives: Drive[], sort: SortState, jobs: Job[]): Drive[] {
   })
 }
 
+/** How long a drive-list request may take before the page says the backend isn't responding. */
+const DRIVES_TIMEOUT_MS = 10_000
+
 export default function App() {
   const auth = useAuth()
   const [drives, setDrives] = useState<Drive[]>([])
@@ -111,14 +115,29 @@ export default function App() {
 
   // The 2s polls double as the session check: a 401 (session expired, or the
   // password was changed) hands control back to AuthGate's login screen.
-  const loadDrives = () =>
-    fetch("/api/drives")
+  // One request at a time, given up after DRIVES_TIMEOUT_MS: a backend stuck
+  // on something gets a banner, not a pile of hung requests and a page that
+  // says "Scanning…" forever.
+  const [drivesLoaded, setDrivesLoaded] = useState(false)
+  const drivesInFlight = useRef<Promise<void> | null>(null)
+  // fresh: the caller just changed something, so a request already under
+  // way (sent before the change) won't do; wait for it, then ask again.
+  const loadDrives = (fresh = false): Promise<void> => {
+    const pending = drivesInFlight.current
+    if (pending) return fresh ? pending.then(() => loadDrives()) : pending
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), DRIVES_TIMEOUT_MS)
+    const request = fetch("/api/drives", { signal: abort.signal })
       .then(r => {
         if (r.status === 401) { auth.expire(); return }
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        return r.json().then(data => { setDrives(data); setError(null) })
+        return r.json().then(data => { setDrives(data); setDrivesLoaded(true); setError(null) })
       })
-      .catch(() => setError("Backend unavailable — retrying…"))
+      .catch(() => setError(abort.signal.aborted ? "Backend not responding — retrying…" : "Backend unavailable — retrying…"))
+      .finally(() => { clearTimeout(timer); drivesInFlight.current = null })
+    drivesInFlight.current = request
+    return request
+  }
 
   const loadJobs = () =>
     fetch("/api/jobs")
@@ -352,7 +371,7 @@ export default function App() {
     })
       .then(r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        return loadDrives()
+        return loadDrives(true)
       })
       .then(() => true)
       .catch(() => { setError("Backend unavailable — retrying…"); return false })
@@ -366,7 +385,7 @@ export default function App() {
     fetch("/api/drives/scan", { method: "POST" })
       .then(r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        return loadDrives()
+        return loadDrives(true)
       })
       .catch(() => setError("Backend unavailable — retrying…"))
 
@@ -509,8 +528,9 @@ export default function App() {
           onSortChange={setSort}
         />
       </div>
+      <LitBays drives={drives} />
       {drives.length === 0
-        ? <p className="status-scanning">Scanning…</p>
+        ? <p className="status-scanning">{drivesLoaded ? "No drives found." : "Scanning…"}</p>
         : <div className="card-grid">
             {sortedDrives.map(d => (
               <DriveCard

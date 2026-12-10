@@ -802,7 +802,7 @@ describe('locate', () => {
   it('a bay LED left on keeps the light on the card; its popover turns it off', () => {
     const onBayLed = vi.fn()
     const { container } = render(<DriveCard
-      drive={makeDrive({ bay_leds: { locate: true, fault: false, writable: true } })}
+      drive={makeDrive({ bay_leds: { locate: true, fault: false, writable: true, status: 'ok' } })}
       selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} onLocate={vi.fn()} onBayLed={onBayLed} />)
     expect(container.querySelector('.dc-sel-locate .loc-led')).toHaveClass('loc-bay')
     fireEvent.click(container.querySelector('.dc-sel-locate')!)
@@ -814,7 +814,7 @@ describe('locate', () => {
 
   it('a fault LED shows amber; without permission the popover says how to allow it', () => {
     const { container } = render(<DriveCard
-      drive={makeDrive({ bay_leds: { locate: false, fault: true, writable: false } })}
+      drive={makeDrive({ bay_leds: { locate: false, fault: true, writable: false, status: 'ok' } })}
       selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} onBayLed={vi.fn()} />)
     expect(container.querySelector('.dc-sel-locate .loc-led')).toHaveClass('loc-fault')
     fireEvent.click(container.querySelector('.dc-sel-locate')!)
@@ -823,7 +823,7 @@ describe('locate', () => {
   })
 
   it('bay LEDs off: no light on the card', () => {
-    const { container } = render(<DriveCard drive={makeDrive({ bay_leds: { locate: false, fault: false, writable: true } })}
+    const { container } = render(<DriveCard drive={makeDrive({ bay_leds: { locate: false, fault: false, writable: true, status: 'ok' } })}
       selected={false} onSelect={vi.fn()} onSelectToggle={vi.fn()} queuedJobs={[]} />)
     expect(container.querySelector('.dc-sel-locate')).toBeNull()
   })

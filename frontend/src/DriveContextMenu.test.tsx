@@ -205,7 +205,7 @@ describe('locate', () => {
 })
 
 describe('bay LEDs', () => {
-  const leds = (locate: boolean | null, fault: boolean | null, writable = true) => ({ locate, fault, writable })
+  const leds = (locate: boolean | null, fault: boolean | null, writable = true) => ({ locate, fault, writable, status: 'ok' as const })
 
   it('lights the bay locate LED of the drives that have one', () => {
     const { onBayLed, onClose } = renderMenu([], ['guid-1', 'guid-2', 'guid-3'], [

@@ -64,6 +64,8 @@ function makeFetchRouter(initial: { drives?: Drive[]; jobs?: Job[]; settings?: S
     jobs: initial.jobs ?? [],
     settings: initial.settings ?? { footer_signals: {} },
     failNextDrivesLoad: false,
+    // GET /api/drives never answers (until the request is aborted).
+    hangDrives: false,
     // What POST /api/jobs answers: [body, status], or 'offline' for a failed request.
     runResponse: [[], 201] as [unknown, number] | 'offline',
   }
@@ -71,6 +73,10 @@ function makeFetchRouter(initial: { drives?: Drive[]; jobs?: Job[]; settings?: S
     const method = init?.method ?? 'GET'
     if (url === '/api/settings') return Promise.resolve(fetchJsonResponse(state.settings))
     if (url === '/api/drives') {
+      if (state.hangDrives) {
+        return new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))))
+      }
       if (state.failNextDrivesLoad) {
         state.failNextDrivesLoad = false
         return Promise.resolve(fetchJsonResponse(null, 500))
@@ -131,7 +137,7 @@ describe('App', () => {
   it('fetches settings, drives, and jobs on mount', async () => {
     render(<App />)
     await waitFor(() => expect(router.fn).toHaveBeenCalledWith('/api/settings'))
-    expect(router.fn).toHaveBeenCalledWith('/api/drives')
+    expect(router.fn).toHaveBeenCalledWith('/api/drives', expect.anything())
     expect(router.fn).toHaveBeenCalledWith('/api/jobs')
   })
 
@@ -168,10 +174,37 @@ describe('App', () => {
     expect(screen.getByTestId('new-results-d2')).toHaveTextContent('')
   })
 
+  it('says the backend is not responding when the drive list hangs, without piling up requests', async () => {
+    router.state.hangDrives = true
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<App />)
+    await waitFor(() => expect(router.fn).toHaveBeenCalledWith('/api/drives', expect.anything()))
+    await vi.advanceTimersByTimeAsync(9_000)
+    expect(router.fn.mock.calls.filter(c => c[0] === '/api/drives')).toHaveLength(1)
+    expect(screen.getByText('Scanning…')).toBeInTheDocument()
+
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(await screen.findByText('Backend not responding — retrying…')).toBeInTheDocument()
+
+    router.state.hangDrives = false
+    router.state.drives = [makeDrive({ guid: 'd1' })]
+    // The poll right after the timeout went out while still hung; it holds
+    // the slot until its own timeout, then the next poll gets through.
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(router.fn.mock.calls.filter(c => c[0] === '/api/drives').length).toBeLessThanOrEqual(4)
+    await waitFor(() => expect(screen.getByTestId('drive-card-d1')).toBeInTheDocument())
+    expect(screen.queryByText('Backend not responding — retrying…')).toBeNull()
+  })
+
+  it('says no drives were found once an empty list loads', async () => {
+    render(<App />)
+    expect(await screen.findByText('No drives found.')).toBeInTheDocument()
+  })
+
   it('polls drives and jobs every 2 seconds', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     render(<App />)
-    await waitFor(() => expect(router.fn).toHaveBeenCalledWith('/api/drives'))
+    await waitFor(() => expect(router.fn).toHaveBeenCalledWith('/api/drives', expect.anything()))
     const callsBefore = router.fn.mock.calls.filter(c => c[0] === '/api/drives').length
 
     await vi.advanceTimersByTimeAsync(2_000)
@@ -253,7 +286,7 @@ describe('App', () => {
 
   it('scans for drives via GridControls', async () => {
     render(<App />)
-    await waitFor(() => expect(router.fn).toHaveBeenCalledWith('/api/drives'))
+    await waitFor(() => expect(router.fn).toHaveBeenCalledWith('/api/drives', expect.anything()))
     await userEvent.click(screen.getByTitle('Scan for drives'))
     await waitFor(() => expect(router.fn).toHaveBeenCalledWith('/api/drives/scan', expect.objectContaining({ method: 'POST' })))
   })

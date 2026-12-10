@@ -1,0 +1,19 @@
+/* ── Bay lights on (LitBays): every lit bay LED, whatever is in the bay ── */
+
+.lit-bays {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+.lit-bays-head { display: flex; align-items: center; gap: 10px; }
+.lit-bays-title { font-weight: 700; color: var(--t2); flex: 1; }
+.lit-bays-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lit-bays-row { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.lit-bays-led { color: var(--t2); width: 44px; }
+.lit-bays-where { color: var(--t3); flex: 1; }
+.lit-bays-warn { color: var(--wa); line-height: 1.4; }

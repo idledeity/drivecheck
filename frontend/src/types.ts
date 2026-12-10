@@ -480,13 +480,35 @@ export type StorageCheck = {
 /** Acknowledged member keys per drive guid, sent with a destructive request. */
 export type StorageAck = Record<string, string[]>
 
+/** How current a bay's LED states are (backend drives/bay_leds.py): "ok"
+ *  read from the enclosure, "reading" not yet read, "unresponsive" the
+ *  enclosure isn't answering (states unknown, changes refused). */
+export type BayLedStatus = "ok" | "reading" | "unresponsive"
+
 /** backend drives/bay_leds.py: whether each of the bay's LEDs is requested
- *  on (null: the slot has no such control, or the enclosure didn't answer),
- *  and whether DriveCheck may set them (scripts/install-bay-leds.sh). */
+ *  on (null: the slot has no such control, or its state isn't known — see
+ *  status), and whether DriveCheck may set them (scripts/install-bay-leds.sh). */
 export interface BayLeds {
   locate: boolean | null
   fault: boolean | null
   writable: boolean
+  status: BayLedStatus
+}
+
+/** GET /api/bay-leds: a bay of an SES enclosure, whatever is in it. */
+export interface BaySlot extends BayLeds {
+  element: string          // the enclosure's element name, e.g. "ArrayElement0011"
+  slot: string | null      // the slot number the enclosure reports
+  device: string | null    // block device of the drive in it, null when empty or unlinked
+}
+
+/** GET /api/bay-leds: an SES enclosure and its bays. */
+export interface BayEnclosure {
+  name: string             // its SCSI address, e.g. "0:0:19:0"
+  label: string            // vendor and model, e.g. "EMC ESES Enclosure"
+  status: BayLedStatus
+  error: string | null     // why it's unresponsive
+  slots: BaySlot[]
 }
 
 export type BayLed = "locate" | "fault"

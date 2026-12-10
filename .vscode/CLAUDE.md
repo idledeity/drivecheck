@@ -1554,11 +1554,31 @@ No root, works on any controller (2026-11-26):
 - **Bay LEDs** (`drives/bay_leds.py`, SES only; user 2026-12-09: a separate
   action from Locate, which stays the activity blink): a drive in an SES
   enclosure slot has the slot's `locate` and `fault` files (reading or
-  writing one is an SES command to the enclosure, ~2 ms, no drive I/O).
-  `/api/drives` `bay_leds`: `{locate, fault, writable}` (an LED null when
-  the slot lacks it or the enclosure didn't answer), null outside a slot.
+  writing one is a live SES command to the enclosure, ~2 ms when it answers,
+  30 s+ in the kernel and uncancellable when it doesn't; no drive I/O).
+  **Nothing on a request path touches those files** (2026-12-10: the EMC
+  shelf's SES stopped answering mid hot-swap; `/api/drives` read them per
+  drive per 2 s poll, piled up 86 threads, and the page sat at "Scanning…").
+  `BayLedMonitor` (`app.bay_led_monitor`, started in `main`) owns them: one
+  worker thread per enclosure does every read and write in order; its own
+  thread refreshes each enclosure's bays into a cache every 30 s; an op
+  running past 5 s or failing marks the enclosure unresponsive (LEDs
+  unknown, changes refused at once, retried after 60 / 300 / 900 s, a good
+  read resets); nothing is sent for 10 s after a disk or enclosure comes or
+  goes. Slots, occupants and labels come from cached sysfs attributes
+  (`type`, `slot`, the element's `device` link), never a command.
+  `bay_leds.enabled` (cfg, default true, restart) turns it all off.
+  `/api/drives` `bay_leds`: `{locate, fault, writable, status}`, status
+  `ok` | `reading` (not read yet) | `unresponsive`; an LED null when the
+  slot lacks it or its state isn't known; null outside a slot.
   `POST /api/drives/<guid>/bay-led {"led": "locate"|"fault", "on": bool}`
-  → `{guid, bay_leds}`; 409 no slot / not allowed / enclosure refused. No
+  → `{guid, bay_leds}`; 409 no slot / not allowed / enclosure unresponsive,
+  busy with a hot-plug, or refused (waits ≤ 5 s). The LEDs belong to the
+  bay, so `GET /api/bay-leds` → `{enclosures: [{name, label, status, error,
+  slots: [{element, slot, device, locate, fault, writable, status}]}]}`
+  lists every bay, empty or unlinked ones too, and `POST
+  /api/bay-leds/<enclosure>/<element> {led, on}` → `{enclosure, slot}` sets
+  one by its element. No
   sudo: `scripts/install-bay-leds.sh` (also step 6 of setup-dev-env.sh)
   installs a udev rule + `/usr/local/sbin/drivecheck-bay-leds` that give
   just those two files to the `drivecheck` group whenever an enclosure
@@ -1569,7 +1589,11 @@ No root, works on any controller (2026-11-26):
   LED; disabled until writable, the setup hint shown in the submenu; any on → turns all
   off); the card's selection dot stays while either is on (steady cyan ring
   = locate, solid amber = fault; the activity blink takes precedence) and
-  its popover has a Bay LEDs section with per-LED toggles.
+  its popover has a Bay LEDs section with per-LED toggles (or "the
+  enclosure isn't answering"). `LitBays` (above the card grid, polls
+  `/api/bay-leds` every 10 s) lists every lit bay LED with its enclosure,
+  slot and occupant ("empty") and a Turn off each, "Turn off all locate
+  lights", and a warning per unresponsive enclosure; hidden otherwise.
   Tested on bitbunker (2026-12-09), two enclosures:
   - Internal: Smart Array P840 in HBA mode (`hpsa`, host7) → HP 12-bay
     backplane, SES reports "HP P840", slots 1–12. `locate` lights the bay;
@@ -1591,7 +1615,15 @@ No root, works on any controller (2026-11-26):
     /sys/class/scsi_host/hostH/scan`), touching only the enclosure, not the
     drives. The udev rule then fires on the new enclosure as usual. Not
     automated (seen once); if it recurs, a udev retry for an SES device left
-    without an enclosure is the next step.
+    without an enclosure is the next step. **Stop drivecheck (and anything
+    else using the enclosure, e.g. `sg_ses`) before deleting its SCSI
+    device**: on 2026-12-10 the delete ran while drivecheck threads were
+    blocked reading `locate` files of the unresponsive EMC shelf; each one
+    then hit a NULL dereference in the 5.15 kernel's `ses_get_locate` (146
+    oopses), and the delete itself hung in D state for good — reboot only.
+    Don't power-cycle the JBOD in that state either (its drives' removal
+    needs host0's scan lock, which the stuck delete likely holds): shut the
+    host down, power-cycle the JBOD, then boot.
 - **Not built — sudo helper**: a root-owned fixed-action
   `/usr/local/sbin/drivecheck-megaraid` (`list`; `locate start|stop <host>
   <did>`) with its own sudoers line, for MegaRAID slot numbers and real bay

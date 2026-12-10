@@ -42,7 +42,7 @@ from analysis.drive_info import build_drive_info
 from analysis.storage_membership import storage_view
 from drives.storage_guard import check_destructive
 from drives.storage_stack import reread_partitions
-from drives.bay_leds import LEDS as BAY_LEDS, BayLedError, bay_leds, set_bay_led
+from drives.bay_leds import LEDS as BAY_LEDS, BayLedError, BayLedMonitor
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
 from database import db
@@ -103,6 +103,8 @@ job_registry = JobRegistry.from_config(
     after_destructive=_reread_partitions,
 )
 locator = Locator()
+# Owns every bay LED read and write (SES commands); requests read its cache.
+bay_led_monitor = BayLedMonitor.from_config()
 notifier = Dispatcher(
     channels=notify_channels.active,
     group_seconds=lambda: cfg.get("notifications.group_seconds"),
@@ -381,7 +383,7 @@ def drives():
             "locked": state.locked,
             "locate": _locate_status(ctx.guid),
             # The bay's own locate/fault LEDs (SES), None outside an enclosure slot.
-            "bay_leds": bay_leds(ctx.block_device),
+            "bay_leds": bay_led_monitor.leds_for(ctx.block_device),
             "first_seen": state.first_seen,
             "vitals": {
                 "temp": vitals.temp,
@@ -456,10 +458,35 @@ def set_drive_bay_led(guid):
     if state is None:
         return jsonify({"error": "unknown drive"}), 404
     try:
-        leds = set_bay_led(state.context.block_device, led, on)
+        leds = bay_led_monitor.set_led(state.context.block_device, led, on)
     except BayLedError as e:
         return jsonify({"error": str(e)}), 409
     return jsonify({"guid": guid, "bay_leds": leds})
+
+
+@app.route("/api/bay-leds")
+def list_bay_leds():
+    """Every SES enclosure's bays and their LEDs, from the monitor's cache,
+    whatever drive (or none) is in each: {"enclosures": [{name, label,
+    status, error, slots: [{element, slot, device, locate, fault, writable,
+    status}]}]}."""
+    return jsonify({"enclosures": bay_led_monitor.enclosures()})
+
+
+@app.route("/api/bay-leds/<enclosure>/<path:element>", methods=["POST"])
+def set_slot_bay_led(enclosure, element):
+    """Turn a bay's locate or fault LED on or off by enclosure and element
+    ({"led", "on"}), for a bay with no drive or one whose drive isn't linked
+    to it; the slot after. 409 as for a drive's bay LED."""
+    body = request.get_json() or {}
+    led, on = body.get("led"), body.get("on")
+    if led not in BAY_LEDS or not isinstance(on, bool):
+        return jsonify({"error": "'led' must be 'locate' or 'fault' and 'on' a boolean"}), 400
+    try:
+        slot = bay_led_monitor.set_slot_led(enclosure, element, led, on)
+    except BayLedError as e:
+        return jsonify({"error": str(e)}), 409
+    return jsonify({"enclosure": enclosure, "slot": slot})
 
 
 @app.route("/api/drives/<guid>", methods=["PATCH"])
@@ -1591,11 +1618,13 @@ if __name__ == "__main__":
     notifier.start()
     notify_sources.install(notifier.emit, drive_state=_drive_state, running_job=job_registry.executing_job)
     collector.start()
+    bay_led_monitor.start()
     collector.wait_for_scan()
     notify_sources.backend_started(*job_registry.recover())
     if (outdated := smartctl.outdated_version()) is not None:
         notify_sources.smartctl_outdated(outdated, smartctl.MIN_VERSION)
     atexit.register(collector.stop)
+    atexit.register(bay_led_monitor.stop)
     atexit.register(job_registry.shutdown)
     atexit.register(notifier.stop)
 

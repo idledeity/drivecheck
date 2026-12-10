@@ -66,6 +66,11 @@ self_tests:
     short: 168       # a week of running
     long: 1000       # about six weeks of running
 
+bay_leds:
+  # Read and set the locate and fault LEDs of drive bays in SES enclosures.
+  # Each read or change is a command to the enclosure; false sends it nothing.
+  enabled: true
+
 logging:
   level: info                    # debug | info | warning | error
   file: data/drivecheck.log      # path to log file, or null to disable

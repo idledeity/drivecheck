@@ -81,6 +81,15 @@ const BAY_LED_LABEL: Record<BayLed, string> = { locate: "Locate LED", fault: "Fa
 
 /** The bay's locate and fault LEDs, each with its state and a toggle. */
 function BayLedRows({ leds, onBayLed }: { leds: BayLeds; onBayLed?: (led: BayLed, on: boolean) => void }) {
+  if (leds.status === "unresponsive") {
+    return (
+      <>
+        <div className="loc-pop-sub">Bay LEDs</div>
+        <div className="loc-pop-warn">The enclosure isn't answering, so this bay's LEDs are unknown. DriveCheck will try it again later.</div>
+      </>
+    )
+  }
+  if (leds.status === "reading") return null
   const present = (["locate", "fault"] as const).filter(led => leds[led] !== null)
   if (present.length === 0) return null
   return (
