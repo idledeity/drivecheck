@@ -503,6 +503,27 @@ export interface BaySlot extends BayLeds {
 }
 
 /** GET /api/bay-leds: an SES enclosure and its bays. */
+/** GET /api/removed-drives (backend drives/spindown.py): a drive spun down and
+ *  detached so it can be pulled. */
+export interface RemovedDrive {
+  guid: string
+  name: string
+  model: string | null
+  serial: string | null
+  device: string
+  location: string | null  // the bay to pull, when known
+  at: string
+  /** False: detached, but the kernel didn't confirm the spin-down. */
+  stopped: boolean
+  problems: string[]       // what the kernel logged going wrong
+}
+
+/** Spin-downs under way or refused, by drive name. */
+export interface SpinDownState {
+  pending: string[]
+  failures: { name: string; error: string }[]
+}
+
 export interface BayEnclosure {
   name: string             // its SCSI address, e.g. "0:0:19:0"
   label: string            // vendor and model, e.g. "EMC ESES Enclosure"

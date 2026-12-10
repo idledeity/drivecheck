@@ -1308,6 +1308,11 @@ serving the UI and proxying/aggregating spoke responses. GUIDs namespaced by nod
 [ ] Health tab: Overview / Report sub-pages (currently stubs)
 [ ] History / Queue / Run Task tab implementations (currently stubs)
 [ ] Adaptive poll interval (2s active / 10s idle) — currently flat 30s; depends on Jobs system
+[ ] Bays/slots/enclosures: design a proper UI for them, replacing the banners
+    above the grid (`LitBays`, `RemovedDrives`) (user, 2026-12-10: the banners
+    are a stopgap)
+[ ] "Ghost" drive card for recently removed drives (user, 2026-12-10); would
+    take over `RemovedDrives`' safe-to-remove state and Bring back
 
 ### Remaining — Auth
 [ ] Login route + session cookie enforcement
@@ -1624,6 +1629,30 @@ No root, works on any controller (2026-11-26):
     Don't power-cycle the JBOD in that state either (its drives' removal
     needs host0's scan lock, which the stuck delete likely holds): shut the
     host down, power-cycle the JBOD, then boot.
+- **Spin down to remove** (`drives/spindown.py`, 2026-12-10): stops a drive
+  and detaches it from the kernel so it can be pulled. Detached, not only
+  stopped: any access (our vitals polls, udev) could spin a still-attached
+  drive up again, or error on it. The stop is the kernel's own: a root helper
+  (`scripts/drivecheck-spindown`, installed with its sudoers line by
+  `scripts/install-spindown.sh`, step 8 of setup-dev-env.sh; **re-run after
+  changing the helper**) opens the disk O_EXCL (refuses anything mounted,
+  md, dm, swap, imported ZFS), fsyncs, sets `manage_start_stop`, writes
+  `device/delete`; the sd driver then flushes the drive's cache and sends
+  STOP UNIT with nothing able to open the disk. Don't replace it with
+  `sg_start --stop` + delete: the delete's cache flush then hits a stopped
+  drive. Whether the stop worked is read from the kernel log ("Stopping
+  disk", no "failed"); if not confirmed the UI says so (`stopped: false`).
+  `POST /api/drives/<guid>/spin-down` (409 with tasks, in use, not sd*, a
+  second path by wwid, or the helper not installed; `JobRegistry.reserve`
+  holds the drive's jobs meanwhile). The lock doesn't block it (nothing is
+  erased); an inactive array member only adds a line to the confirmation.
+  `GET /api/removed-drives` lists those detached and not back (in memory,
+  lost on restart; dropped the moment the kernel has the wwid again);
+  `POST …/<guid>/restore` rescans its SCSI address, `DELETE …/<guid>`
+  dismisses. UI: drive menu "Spin down to remove…" → confirm; `RemovedDrives`
+  above the grid: progress, refusals, "Safe to remove" with the bay, Bring
+  back / Dismiss. Not yet run on a real drive; check Bring back on both HBAs
+  (`hpsa` may not re-add a device it never saw leave).
 - **Not built — sudo helper**: a root-owned fixed-action
   `/usr/local/sbin/drivecheck-megaraid` (`list`; `locate start|stop <host>
   <did>`) with its own sudoers line, for MegaRAID slot numbers and real bay

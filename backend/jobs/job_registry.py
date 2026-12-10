@@ -127,6 +127,7 @@ class JobRegistry:
         self._pending: list[str] = []     # job ids in run order (FIFO unless moved)
         self._running: set[str] = set()   # drive guids with a job currently executing
         self._executing: dict[str, Job] = {}  # drive guid -> the job in _execute on it, SMART snapshots included
+        self._reserved: set[str] = set()  # drive guids held idle by reserve(): none of their jobs start
         self._batches_notified: set[str] = set()  # batches whose "finished" notification went out
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=_EXECUTOR_THREADS, thread_name_prefix="job")
@@ -368,6 +369,24 @@ class JobRegistry:
         after-snapshot (its status may already be final then), or None."""
         with self._lock:
             return self._executing.get(guid)
+
+    def reserve(self, guid: str) -> bool:
+        """Hold a drive idle while something else acts on it (spinning it down):
+        jobs queued on it meanwhile wait for release(). False, holding nothing,
+        if it has a running or queued job or is already held."""
+        with self._lock:
+            if (guid in self._running or guid in self._reserved
+                    or any(self._jobs[jid].drive_guid == guid for jid in self._pending)):
+                return False
+            self._reserved.add(guid)
+            return True
+
+    def release(self, guid: str) -> None:
+        """End reserve()."""
+        with self._lock:
+            self._reserved.discard(guid)
+            if not self._shutting_down:
+                self._dispatch()
 
     @property
     def max_parallel(self) -> int | None:
@@ -664,7 +683,7 @@ class JobRegistry:
         assert self._lock.locked(), "_dispatch called without holding self._lock"
         for job_id in list(self._pending):
             job = self._jobs[job_id]
-            if job.drive_guid in self._running:
+            if job.drive_guid in self._running or job.drive_guid in self._reserved:
                 continue
             if self._max_parallel is not None and len(self._running) >= self._max_parallel:
                 break

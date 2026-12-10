@@ -138,6 +138,9 @@
 /* Destructive: the same salmon as .tint-re (App.css), the confirm button. */
 .dc-ctx-item.dc-ctx-item-danger { color: rgba(255, 112, 112, 0.7); }
 .dc-ctx-item.dc-ctx-item-danger:hover { color: var(--re); background: rgba(255, 112, 112, 0.1); }
+.dc-ctx-item.dc-ctx-item-danger:disabled { color: var(--t5); background: none; }
+/* Why the item above is disabled. */
+.dc-ctx-reason { display: block; padding: 0 2px 4px; font-size: 10.5px; color: var(--t4); }
 
 /* A labelled group of items, set off from the items after it. */
 .dc-ctx-group { padding-bottom: 3px; border-bottom: 1px solid var(--bd); margin-bottom: 3px; }

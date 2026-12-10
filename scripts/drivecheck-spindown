@@ -1,0 +1,138 @@
+#!/usr/bin/python3 -I
+"""Stop a disk and detach it from the kernel so it can be pulled, or bring one
+back. Installed root-owned by scripts/install-spindown.sh and run through sudo
+by DriveCheck (backend drives/spindown.py).
+
+    drivecheck-spindown stop sdX         prints {"stopped": bool, "problems": [...]}
+    drivecheck-spindown restore H:C:T:L
+
+Exit status: 0 done, 2 bad arguments, 3 the disk is in use, 1 anything else.
+
+The kernel does the stop, as part of removing the device: with
+manage_start_stop set, the sd driver flushes the drive's write cache and sends
+STOP UNIT once nothing can open the disk any more. Stopping it first and
+detaching it after would leave a gap in which any access (a SMART poll, udev)
+can spin it up again, and the detach's own cache flush would reach a stopped
+drive.
+"""
+import errno
+import json
+import os
+import re
+import sys
+
+SYS = "/sys"
+DEV = "/dev"
+KMSG = "/dev/kmsg"
+
+DISK = re.compile(r"sd[a-z]{1,3}")
+ADDRESS = re.compile(r"(\d{1,5}):(\d{1,5}):(\d{1,5}):(\d{1,5})")
+
+
+def fail(message, status=1):
+    print(message, file=sys.stderr)
+    sys.exit(status)
+
+
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def manage_start_stop_file(device_dir):
+    """The disk's "stop it on removal" switch. Linux 6.6 split it and made the
+    old name read-only, so the new one comes first."""
+    scsi_disk = os.path.join(device_dir, "scsi_disk")
+    for address in sorted(os.listdir(scsi_disk)):
+        for name in ("manage_system_start_stop", "manage_start_stop"):
+            path = os.path.join(scsi_disk, address, name)
+            if os.path.exists(path):
+                return path
+    raise FileNotFoundError("the kernel has no manage_start_stop for this disk")
+
+
+def open_kernel_log():
+    """The kernel log from here on, or None if it can't be read."""
+    try:
+        fd = os.open(KMSG, os.O_RDONLY | os.O_NONBLOCK)
+        os.lseek(fd, 0, os.SEEK_END)
+        return fd
+    except OSError:
+        return None
+
+
+def read_kernel_log(fd):
+    lines = []
+    while fd is not None and len(lines) < 10000:
+        try:
+            record = os.read(fd, 8192)
+        except BlockingIOError:
+            break
+        except OSError as e:
+            if e.errno == errno.EPIPE:   # records overwritten before we read them
+                continue
+            break
+        if not record:
+            break
+        lines.append(record.decode(errors="replace").split(";", 1)[-1].splitlines()[0])
+    return lines
+
+
+def judge(disk, lines):
+    """What the sd driver logged while removing the disk: (stop sent and not
+    refused, the failures)."""
+    ours = [l for l in lines if "[%s]" % disk in l]
+    problems = [l for l in ours if "failed" in l]
+    sent = any("Stopping disk" in l for l in ours)
+    return sent and not any("Start/Stop Unit failed" in l for l in problems), problems
+
+
+def stop(disk):
+    if not DISK.fullmatch(disk):
+        fail("not a sd* disk: %s" % disk, 2)
+    device_dir = os.path.join(SYS, "block", disk, "device")
+    if not os.path.isdir(device_dir):
+        fail("no such disk: %s" % disk)
+    try:
+        # Fails if anything holds the disk or a partition of it (a mount, swap,
+        # md, LVM, dm-crypt, an imported ZFS pool). Kept open until it's gone,
+        # so nothing can claim it meanwhile. Read-only: closing a writable
+        # descriptor makes udev probe the disk.
+        fd = os.open(os.path.join(DEV, disk), os.O_RDONLY | os.O_EXCL)
+    except OSError as e:
+        fail("%s is in use" % disk if e.errno == errno.EBUSY else "can't open %s: %s" % (disk, e.strerror),
+             3 if e.errno == errno.EBUSY else 1)
+    try:
+        os.fsync(fd)   # the page cache; a failure here must stop the removal
+        switch = manage_start_stop_file(device_dir)
+        with open(switch) as f:
+            before = f.read().strip()
+        log = open_kernel_log()
+        write(switch, "1")
+        try:
+            write(os.path.join(device_dir, "delete"), "1")   # returns once the disk is gone
+        except OSError:
+            if os.path.exists(switch):
+                write(switch, before)
+            raise
+    except OSError as e:
+        fail("couldn't detach %s: %s" % (disk, e.strerror or e))
+    stopped, problems = judge(disk, read_kernel_log(log))
+    print(json.dumps({"stopped": stopped, "problems": problems}))
+
+
+def restore(address):
+    match = ADDRESS.fullmatch(address)
+    if not match:
+        fail("not a SCSI address: %s" % address, 2)
+    host, channel, target, lun = match.groups()
+    try:
+        write(os.path.join(SYS, "class/scsi_host/host%s/scan" % host), "%s %s %s" % (channel, target, lun))
+    except OSError as e:
+        fail("couldn't rescan %s: %s" % (address, e.strerror))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("stop", "restore"):
+        fail("usage: drivecheck-spindown stop sdX | restore H:C:T:L", 2)
+    {"stop": stop, "restore": restore}[sys.argv[1]](sys.argv[2])

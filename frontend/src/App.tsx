@@ -13,7 +13,9 @@ import ConfirmProvider from "./ConfirmProvider"
 import { SmartReadContext, type SmartReadContextValue } from "./smartReadContext"
 import { NotificationsContext, type NotificationsContextValue } from "./notificationsContext"
 import LitBays from "./LitBays"
-import type { BayLed, BayLeds, Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState, StorageAck, StorageCheck } from "./types"
+import RemovedDrives from "./RemovedDrives"
+import { spinDownName } from "./spinDown"
+import type { BayLed, BayLeds, Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState, SpinDownState, StorageAck, StorageCheck } from "./types"
 import { driveColorOrder, driveStyles } from "./charts/drivePalette"
 import "./App.css"
 
@@ -446,6 +448,29 @@ export default function App() {
     )
   }
 
+  // One at a time: each takes seconds, and drives on one enclosure shouldn't
+  // all change at once. A refusal stays up until dismissed (RemovedDrives).
+  const [spinDown, setSpinDown] = useState<SpinDownState>({ pending: [], failures: [] })
+  const handleSpinDown = async (guids: string[]) => {
+    const targets = drives.filter(d => guids.includes(d.guid)).map(d => ({ guid: d.guid, name: spinDownName(d) }))
+    const names = targets.map(t => t.name)
+    setSpinDown(prev => ({
+      pending: [...prev.pending, ...names],
+      failures: prev.failures.filter(f => !names.includes(f.name)),
+    }))
+    for (const { guid, name } of targets) {
+      const error = await fetch(`/api/drives/${guid}/spin-down`, { method: "POST" })
+        .then(async r => r.ok ? null : ((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`) as string)
+        .catch(() => "No answer from the backend, so its state is unknown. Don't pull it yet.")
+      setSpinDown(prev => ({
+        pending: prev.pending.filter(n => n !== name),
+        failures: error === null ? prev.failures : [...prev.failures, { name, error }],
+      }))
+      if (error === null) setSelected(prev => prev.filter(g => g !== guid))
+    }
+  }
+  const clearSpinDownFailures = () => setSpinDown(prev => ({ ...prev, failures: [] }))
+
   const handleSetLocked = (guids: string[], locked: boolean) => {
     setDrives(prev => prev.map(d => guids.includes(d.guid) ? { ...d, locked } : d))
     guids.forEach(guid =>
@@ -528,6 +553,7 @@ export default function App() {
           onSortChange={setSort}
         />
       </div>
+      <RemovedDrives spinDown={spinDown} onClearFailures={clearSpinDownFailures} />
       <LitBays drives={drives} />
       {drives.length === 0
         ? <p className="status-scanning">{drivesLoaded ? "No drives found." : "Scanning…"}</p>
@@ -564,6 +590,7 @@ export default function App() {
           onRename={handleRename}
           onLocate={handleLocate}
           onBayLed={handleBayLed}
+          onSpinDown={guids => void handleSpinDown(guids)}
           onRunTask={setRunTaskGuids}
           activeJobs={contextMenu.guids.map(g => activeJobMap.get(g)).filter((j): j is Job => j !== undefined)}
         />

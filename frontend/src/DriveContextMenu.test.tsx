@@ -18,6 +18,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
   const onRunTask = vi.fn()
   const onLocate = vi.fn()
   const onBayLed = vi.fn()
+  const onSpinDown = vi.fn()
   render(
     <JobsContext.Provider value={{ jobs: [], unseen: [], lastTasks: new Map(), cancelJob, moveJob: vi.fn(), cancelBatch: vi.fn(), moveBatch: vi.fn(), runOperation: vi.fn(), runRecipe: vi.fn(), markJobsSeen: vi.fn() }}>
       <SmartReadContext.Provider value={{ reading, readSmart }}>
@@ -30,6 +31,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
           onSetLocked={vi.fn()}
           onLocate={onLocate}
           onBayLed={onBayLed}
+          onSpinDown={onSpinDown}
           onRunTask={onRunTask}
           activeJobs={activeJobs}
         />
@@ -37,7 +39,7 @@ function renderMenu(activeJobs: Job[], guids = ['guid-1'], drives = guids.map(gu
       </SmartReadContext.Provider>
     </JobsContext.Provider>,
   )
-  return { cancelJob, onClose, onRunTask, readSmart, onLocate, onBayLed }
+  return { cancelJob, onClose, onRunTask, readSmart, onLocate, onBayLed, onSpinDown }
 }
 
 describe('tasks group', () => {
@@ -242,5 +244,47 @@ describe('bay LEDs', () => {
     expect(screen.getByText(/install-bay-leds\.sh/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Light bay locate LED' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: /bay fault LED/ })).toBeNull()
+  })
+})
+
+describe('spin down', () => {
+  const item = () => screen.queryByRole('button', { name: 'Spin down to remove…' })
+
+  it('names the drive and asks before doing it', async () => {
+    const { onSpinDown } = renderMenu([], ['guid-1'], [makeDrive({ guid: 'guid-1', serial: 'SER9', block_device: '/dev/sdq' })])
+    fireEvent.click(item()!)
+    expect(onSpinDown).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent('/dev/sdq, SER9')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Spin down' }))
+    await vi.waitFor(() => expect(onSpinDown).toHaveBeenCalledWith(['guid-1']))
+  })
+
+  it('does nothing on Cancel', async () => {
+    const { onSpinDown } = renderMenu([])
+    fireEvent.click(item()!)
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
+    await Promise.resolve()
+    expect(onSpinDown).not.toHaveBeenCalled()
+  })
+
+  it('is disabled while a drive has a task', () => {
+    renderMenu([makeJob({ status: 'queued' })])
+    expect(item()).toBeDisabled()
+    expect(screen.getByText('It has a running or queued task')).toBeInTheDocument()
+  })
+
+  it('is disabled while a drive is in use', () => {
+    renderMenu([], ['guid-1'], [makeDrive({ storage: {
+      tier: 'in_use', read_at: '',
+      findings: [{ tier: 'in_use', device: 'sda1', kind: 'ZFS pool', name: 'basin', detail: 'imported on this host', key: 'k' }],
+    } })])
+    expect(item()).toBeDisabled()
+    expect(screen.getByText("In use: ZFS pool 'basin' (imported on this host)")).toBeInTheDocument()
+  })
+
+  it('is absent for a drive it cannot stop', () => {
+    renderMenu([], ['guid-1'], [makeDrive({ block_device: '/dev/nvme0n1' })])
+    expect(item()).toBeNull()
   })
 })

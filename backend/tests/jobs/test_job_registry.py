@@ -552,3 +552,17 @@ def test_recovery_restores_the_saved_queue_order():
     jobs = {j.id: j for j in registry.list_jobs()}
     assert jobs["late"].status == JobStatus.RUNNING
     assert jobs["early"].status == JobStatus.QUEUED and jobs["early"].queue_position == 0
+
+
+def test_reserve_holds_a_drives_jobs_until_release():
+    registry = make_registry()
+    assert registry.reserve("d1") is True
+    assert registry.reserve("d1") is False
+    created = registry.create_jobs(["d1", "d2"], "controllable", {})
+    assert [j.status for j in created] == [JobStatus.QUEUED, JobStatus.RUNNING]
+    registry.release("d1")
+    assert created[0].status == JobStatus.RUNNING
+    assert registry.reserve("d1") is False      # running
+    for instance in ControllableOperation.instances:
+        instance.release()
+    wait_until(lambda: all(j.status == JobStatus.COMPLETED for j in created))

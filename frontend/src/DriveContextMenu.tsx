@@ -9,6 +9,7 @@ import { DRIVE_COPY_FIELDS, driveCopyText, type DriveCopyField } from "./driveCo
 import { copyText } from "./clipboard"
 import ContextSubmenu from "./ContextSubmenu"
 import { useSmartRead } from "./smartReadContext"
+import { canSpinDown, spinDownBlocked, spinDownConfirmation } from "./spinDown"
 import { READ_SMART_TITLE } from "./ReadSmartButton"
 
 interface Props {
@@ -22,6 +23,8 @@ interface Props {
   onLocate?: (guids: string[], action: "start" | "stop") => void
   /** Turn these drives' bay locate or fault LED on or off. */
   onBayLed?: (guids: string[], led: BayLed, on: boolean) => void
+  /** Spin these drives down and detach them, so they can be pulled. Called once confirmed. */
+  onSpinDown?: (guids: string[]) => void
   /** Opens the Run Task form for these drives; the menu closes first. */
   onRunTask?: (guids: string[]) => void
   /** The running (or next queued) job on each of the menu's drives that has one. */
@@ -34,7 +37,7 @@ const MENU_H = 180
 // How long a copy item says "Copied" before the menu closes itself.
 const COPIED_MS = 600
 
-export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLocked, onRename, onLocate, onBayLed, onRunTask, activeJobs = [] }: Props) {
+export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLocked, onRename, onLocate, onBayLed, onSpinDown, onRunTask, activeJobs = [] }: Props) {
   const { cancelJob } = useJobs()
   const confirm = useConfirm()
   const { reading, readSmart } = useSmartRead()
@@ -143,6 +146,16 @@ export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLoc
     e.stopPropagation()
     onClose()
     onBayLed?.(targets, led, on)
+  }
+
+  // All or nothing: the confirmation names every drive it stops.
+  const spinDownOffered = onSpinDown && selectedDrives.length > 0 && selectedDrives.every(canSpinDown)
+  const spinDownReason = spinDownBlocked(selectedDrives, activeJobs)
+  const handleSpinDown = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    onClose()
+    const targets = selectedDrives.map(d => d.guid)
+    void confirm(spinDownConfirmation(selectedDrives)).then(ok => { if (ok) onSpinDown?.(targets) })
   }
 
   // Says whether it worked in place of the item's text, then closes.
@@ -270,6 +283,13 @@ export default function DriveContextMenu({ pos, guids, drives, onClose, onSetLoc
               ))}
             </ContextSubmenu>
           )}
+          {spinDownOffered && (
+            <button className="dc-ctx-item dc-ctx-item-danger" onClick={handleSpinDown} disabled={spinDownReason !== null}
+              title={spinDownReason ?? "Stop the drive and detach it, so it's safe to pull"}>
+              Spin down to remove…
+            </button>
+          )}
+          {spinDownOffered && spinDownReason && <span className="dc-ctx-reason">{spinDownReason}</span>}
         </>
       )}
     </div>,

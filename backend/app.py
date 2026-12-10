@@ -45,6 +45,7 @@ from drives.storage_stack import reread_partitions
 from drives.bay_leds import LEDS as BAY_LEDS, BayLedError, BayLedMonitor
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
+from drives.spindown import SpinDown, SpinDownError
 from database import db
 from notifications import Dispatcher, Severity
 from notifications.dispatcher import GATHER_SECONDS
@@ -105,6 +106,11 @@ job_registry = JobRegistry.from_config(
 locator = Locator()
 # Owns every bay LED read and write (SES commands); requests read its cache.
 bay_led_monitor = BayLedMonitor.from_config()
+spin_down = SpinDown(
+    reserve=job_registry.reserve,
+    release=job_registry.release,
+    in_use=lambda context: (check.refusal if (check := check_destructive(context)).in_use else None),
+)
 notifier = Dispatcher(
     channels=notify_channels.active,
     group_seconds=lambda: cfg.get("notifications.group_seconds"),
@@ -462,6 +468,47 @@ def set_drive_bay_led(guid):
     except BayLedError as e:
         return jsonify({"error": str(e)}), 409
     return jsonify({"guid": guid, "bay_leds": leds})
+
+
+@app.route("/api/drives/<guid>/spin-down", methods=["POST"])
+def spin_down_drive(guid):
+    """Stop an idle drive and detach it from the system so it can be pulled;
+    its entry in /api/removed-drives. Returns once that's done (several
+    seconds). 409 when the drive has tasks, is in use, or it fails."""
+    state = _drive_state(guid)
+    if state is None:
+        return jsonify({"error": "unknown drive"}), 404
+    locator.stop(guid)
+    try:
+        return jsonify(spin_down.stop(state))
+    except SpinDownError as e:
+        return jsonify({"error": str(e)}), 409
+
+
+@app.route("/api/removed-drives")
+def removed_drives():
+    """Drives spun down and detached since DriveCheck started that haven't
+    come back: {"drives": [{guid, name, model, serial, device, location,
+    at, stopped, problems}]}. stopped false: detached, but the kernel didn't
+    confirm the spin-down."""
+    return jsonify({"drives": spin_down.removed()})
+
+
+@app.route("/api/removed-drives/<guid>/restore", methods=["POST"])
+def restore_removed_drive(guid):
+    """Bring a spun-down drive back without pulling it."""
+    try:
+        spin_down.restore(guid)
+    except SpinDownError as e:
+        return jsonify({"error": str(e)}), 409
+    return jsonify({"guid": guid})
+
+
+@app.route("/api/removed-drives/<guid>", methods=["DELETE"])
+def dismiss_removed_drive(guid):
+    """Take a drive off the removed list (it has been pulled)."""
+    spin_down.dismiss(guid)
+    return jsonify({"guid": guid})
 
 
 @app.route("/api/bay-leds")
