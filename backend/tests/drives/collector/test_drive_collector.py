@@ -83,7 +83,7 @@ def test_health_is_scored_after_the_whole_telemetry_chain(monkeypatch):
 def test_a_probe_that_never_scores_health_still_gets_a_rating(monkeypatch):
     collector = _collector_with_drive(monkeypatch)
     def facts_only(snapshot, _context):
-        snapshot.telemetry = replace(snapshot.telemetry, signals=replace(snapshot.telemetry.signals, smart_passed=True))
+        snapshot.telemetry = replace(snapshot.telemetry, signals=replace(snapshot.telemetry.signals, smart_passed=True, reallocated=0))
         return snapshot
     collector._telemetry_probes = [smartctl_telemetry, SimpleNamespace(run=facts_only)]
     snapshot = collector._run_telemetry(collector._drive_states["g1"], 0)
@@ -668,6 +668,7 @@ def test_a_reset_power_on_counter_is_found_from_kept_self_tests(monkeypatch):
     # The drive now reads few hours, but DriveCheck kept a test logged at far more.
     data = json.loads(json.dumps(_SAS_DATA))
     data["power_on_time"] = {"hours": 100}
+    data["scsi_grown_defect_list"] = 0
     data["smart_status"] = {"passed": True}
     collector = _collector_with_drive(monkeypatch, full_read=lambda _d, _a: data)
     db.record_self_tests("g1", "2026-01-01T00:00:00+00:00", [{

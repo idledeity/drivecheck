@@ -579,7 +579,8 @@ scorer today, no settings UI yet):
   (`combine`, `status_for`, `flag`, `bands`). Statuses are the fixed
   `STATUSES` list the UI knows.
 - `scorer.py`: `Scorer(tests, combiner)` adds the shared rules (Unrated
-  without a verdict; a signal's flag from the factor that judged it) and
+  without a verdict, or with a passing one and nothing else read — no error
+  count, limit attribute or reported failure; a signal's flag from the factor that judged it) and
   derives `signal_thresholds` from the curves + the combiner's flag rule,
   and `history_needs` (the union of its tests').
   `DEFAULT_SCORER` / `active_scorer()` / `health_thresholds()` in `__init__`.

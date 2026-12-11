@@ -1,7 +1,7 @@
 """
 analysis.health.scorer — A scorer: factor tests plus a combiner, and the rules
-every scorer shares (Unrated without a SMART verdict, per-signal flags from
-the factor that judged the signal).
+every scorer shares (Unrated without a SMART verdict, or with nothing read to
+back a passing one; per-signal flags from the factor that judged the signal).
 """
 
 import logging
@@ -10,12 +10,24 @@ from datetime import timedelta
 from functools import cached_property
 
 from analysis.health.curves import first_where
-from analysis.health.model import Combiner, FactorTest, HealthFacts
+from analysis.health.model import DRIVE, MEDIA, Combiner, Factor, FactorTest, HealthFacts
 from drives.drive_models import DriveHealth
 
 logger = logging.getLogger(__name__)
 
 _FLAG_RANK = ("ok", "warn", "crit")
+
+# Attribute metrics the drive measures against its own limit.
+_LIMIT_METRICS = ("normalized_value", "available_spare", "percentage_used")
+
+
+def _has_evidence(facts: HealthFacts, factors: list[Factor]) -> bool:
+    """Whether the read says anything about the drive's condition beyond "SMART
+    passed": a sector or error count (even 0), an attribute with a limit, or a
+    failure the drive reported. Age and temperature don't count: a drive whose
+    error counts weren't read could be in any state."""
+    return (any(f.kind in (DRIVE, MEDIA) for f in factors)
+            or any((row.get("metric") or {}).get("kind") in _LIMIT_METRICS for row in facts.attributes))
 
 
 @dataclass(frozen=True)
@@ -37,6 +49,9 @@ class Scorer:
 
         if facts.signals.smart_passed is None:
             logger.debug("not scored: no SMART verdict; flags=%s", flags)
+            return DriveHealth(signal_flags=flags)
+        if not _has_evidence(facts, factors):
+            logger.debug("not scored: a SMART verdict but nothing else read; flags=%s", flags)
             return DriveHealth(signal_flags=flags)
 
         combined = self.combiner.combine(factors)

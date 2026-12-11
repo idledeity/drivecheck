@@ -14,7 +14,8 @@ SIGNAL_THRESHOLDS = DEFAULT_SCORER.signal_thresholds
 
 
 def _ok(**kw):
-    return DCSignals(smart_passed=True, **kw)
+    """A passing drive whose error counts were read (else it's Unrated)."""
+    return DCSignals(**{"smart_passed": True, "reallocated": 0, **kw})
 
 
 def _factor(health, key):
@@ -35,6 +36,23 @@ def test_no_verdict_is_unrated():
     health = score_health(DCSignals(reallocated=5))
     assert (health.health_pct, health.health_status, health.factors) == (None, None, [])
     assert health.signal_flags["reallocated"] == "warn"
+
+
+@pytest.mark.parametrize("signals", [{}, {"temp": 22}, {"temp": 60, "power_on_hours": 70_000}])
+def test_passing_with_no_error_counts_read_is_unrated(signals):
+    health = score_health(DCSignals(smart_passed=True, **signals))
+    assert (health.health_pct, health.health_status, health.factors) == (None, None, [])
+
+
+@pytest.mark.parametrize("signals", [{"reallocated": 0}, {"pending": 0}, {"uncorrected": 0}])
+def test_a_zero_error_count_is_enough_to_score(signals):
+    assert score_health(DCSignals(smart_passed=True, **signals)).health_pct == 100
+
+
+def test_an_attribute_with_a_limit_is_enough_to_score():
+    extras = {"smart_attributes": [{"key": "ata_1", "label": "Raw Read Error Rate", "value": "0",
+                                    "metric": {"kind": "normalized_value", "measured": 100, "drive_threshold": 16}}]}
+    assert score_health(DCSignals(smart_passed=True), extras).health_pct == 100
 
 
 def test_clean_drive_is_100_with_no_factors():

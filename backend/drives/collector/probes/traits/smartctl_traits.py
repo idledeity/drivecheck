@@ -64,13 +64,18 @@ def run(descriptor: DriveDescriptor) -> DriveTraits:
 
 
 def _infer_drive_type(data: dict) -> DriveType:
-    """Infer DriveType from device type string and rotation_rate."""
-    device_type = data.get("device", {}).get("type", "").lower()
+    """Infer DriveType from the protocol smartctl spoke to the drive, and rotation_rate.
+
+    The protocol, not just the device type: a SAS drive behind a MegaRAID
+    controller has type "megaraid,5", which doesn't say what the drive is."""
+    device = data.get("device", {})
+    device_type = device.get("type", "").lower()
+    protocol = device.get("protocol", "").upper()
     rotation_rate = data.get("rotation_rate")
 
-    if "nvme" in device_type:
+    if protocol == "NVME" or "nvme" in device_type:
         return DriveType.NVME
-    if "scsi" in device_type or "sas" in device_type:
+    if protocol == "SCSI" or "scsi" in device_type or "sas" in device_type:
         return DriveType.SAS
     # ATA / SAT / unknown — use rotation_rate to distinguish HDD vs SSD
     if rotation_rate is not None:

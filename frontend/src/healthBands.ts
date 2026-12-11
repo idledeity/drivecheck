@@ -30,7 +30,7 @@ export const HEALTH_BAND_TEXT: Record<HealthStatus | "Unrated", string> = {
     "The drive says it's failing, or its errors are severe. Treat its data " +
     "as at risk now and replace it.",
   Unrated:
-    "No SMART verdict to score from.",
+    "Not enough SMART data to score: no verdict, or no error counts behind it.",
 }
 
 export const HEALTH_SCORE_HOW =
