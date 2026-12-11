@@ -52,8 +52,9 @@ _PASS_START_RE = re.compile(r"pass\s+(\d+)/(\d+)")
 
 _SBIN_PATH = "/usr/sbin:/usr/local/sbin:/sbin"
 
-# A pass line: "shred: /dev/sda: pass 2/3 (random)...[progress]"
-_PASS_LINE_RE = re.compile(r"^shred: .*: pass (\d+)/(\d+) \([^)]*\)\.\.\.(.*)$")
+# A pass line: "shred: /dev/sda: pass 2/3 (random)...[progress]". Older coreutils
+# (8.32) start it with the path shred was run by: "/usr/bin/shred: ...".
+_PASS_LINE_RE = re.compile(r"^(?:\S*/)?shred: .*: pass (\d+)/(\d+) \([^)]*\)\.\.\.(.*)$")
 
 
 def _read_shred_outcome(path: Path, total_passes: int) -> tuple[bool, list[str]]:

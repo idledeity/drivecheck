@@ -61,6 +61,12 @@ def test_outcome_collects_error_lines(tmp_path):
     assert errors == [WRITE_ERROR.strip()]
 
 
+def test_outcome_reads_lines_that_start_with_shreds_path(tmp_path):
+    """coreutils 8.32 starts each line with the path it was run by."""
+    log = _write_log(tmp_path, (FINISHED + WRITE_ERROR).replace("shred: ", "/usr/bin/shred: "))
+    assert _read_shred_outcome(log, 2) == (True, ["/usr/bin/" + WRITE_ERROR.strip()])
+
+
 # ---------------------------------------------------------------------------
 # Reattached after a restart
 # ---------------------------------------------------------------------------
