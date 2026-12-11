@@ -1308,11 +1308,9 @@ serving the UI and proxying/aggregating spoke responses. GUIDs namespaced by nod
 [ ] Health tab: Overview / Report sub-pages (currently stubs)
 [ ] History / Queue / Run Task tab implementations (currently stubs)
 [ ] Adaptive poll interval (2s active / 10s idle) — currently flat 30s; depends on Jobs system
-[ ] Bays/slots/enclosures: design a proper UI for them, replacing the banners
-    above the grid (`LitBays`, `RemovedDrives`) (user, 2026-12-10: the banners
-    are a stopgap)
-[ ] "Ghost" drive card for recently removed drives (user, 2026-12-10); would
-    take over `RemovedDrives`' safe-to-remove state and Bring back
+[ ] Bays/slots/enclosures: design a proper UI for them, replacing the banner
+    above the grid (`LitBays`) (user, 2026-12-10: the banner is a stopgap)
+[x] Phantom cards for recently removed drives (see Locate & bays)
 
 ### Remaining — Auth
 [ ] Login route + session cookie enforcement
@@ -1646,13 +1644,25 @@ No root, works on any controller (2026-11-26):
   second path by wwid, or the helper not installed; `JobRegistry.reserve`
   holds the drive's jobs meanwhile). The lock doesn't block it (nothing is
   erased); an inactive array member only adds a line to the confirmation.
-  `GET /api/removed-drives` lists those detached and not back (in memory,
-  lost on restart; dropped the moment the kernel has the wwid again);
-  `POST …/<guid>/restore` rescans its SCSI address, `DELETE …/<guid>`
-  dismisses. UI: drive menu "Spin down to remove…" → confirm; `RemovedDrives`
-  above the grid: progress, refusals, "Safe to remove" with the bay, Bring
-  back / Dismiss. Not yet run on a real drive; check Bring back on both HBAs
-  (`hpsa` may not re-add a device it never saw leave).
+  `POST /api/removed-drives/<guid>/restore` brings one back (rescans its SCSI
+  address). UI: drive menu "Spin down to remove…" → confirm; then its phantom
+  card (below). Tested on bitbunker's JBOD (mpt3sas, sdr): stop confirmed,
+  Bring back took 24 s. Not yet on `hpsa`, which may not re-add a device it
+  never saw leave.
+- **Phantom cards** (`drives/removed_drives.py`, `PhantomCard.tsx`, user
+  2026-12-10): a drive that was spun down, or that a scan no longer finds,
+  keeps a dimmed, dashed card in its place in the grid, as last seen: "Safe
+  to remove" (Bring back / Dismiss), "Detached" (stop not confirmed),
+  "Disconnected" (vanished), "Reconnected" (the kernel has it, no scan yet),
+  or "Spinning down…" (frontend only, while the request runs). Until it's
+  back, dismissed (`DELETE /api/removed-drives/<guid>`), or
+  `collector.removed_drive_hours` (24; 0 = none) pass. Entries are JSON in the
+  `removed_drives` table (the drive as `/api/drives` had it + wwid, SCSI
+  address, enclosure slot), so they outlive a restart. `/api/drives` lists
+  them after the live drives with a `removed` key, in one response so a drive
+  is never in both; the frontend splits them off (`phantoms`), so selection,
+  tasks and tabs see only live drives. `Collector.on_scanned(present, gone)`
+  feeds it. Not covered: drives pulled while DriveCheck wasn't running.
 - **Not built — sudo helper**: a root-owned fixed-action
   `/usr/local/sbin/drivecheck-megaraid` (`list`; `locate start|stop <host>
   <did>`) with its own sudoers line, for MegaRAID slot numbers and real bay

@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS drive_self_tests (
 """
 
 _SCHEMA = """
+-- Drives recently removed, as JSON (drives.removed_drives): a row goes when
+-- its drive is back, dismissed or old.
+CREATE TABLE IF NOT EXISTS removed_drives (
+    drive_guid TEXT PRIMARY KEY,
+    entry_json TEXT NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS drive_records (
     guid           TEXT PRIMARY KEY,
     serial         TEXT,
@@ -543,6 +550,23 @@ def set_drive_locked(guid: str, locked: bool) -> None:
     logger.info("setting locked for drive %s: %s", guid, locked)
     with _connection(durable=True) as conn:
         conn.execute("UPDATE drive_records SET locked = ? WHERE guid = ?", (int(locked), guid))
+
+
+def get_removed_drives() -> dict[str, str]:
+    """{drive guid: its removed-drive entry, as JSON}."""
+    with _connection() as conn:
+        return dict(conn.execute("SELECT drive_guid, entry_json FROM removed_drives").fetchall())
+
+
+def set_removed_drive(guid: str, entry_json: str) -> None:
+    with _connection(durable=True) as conn:
+        conn.execute("INSERT OR REPLACE INTO removed_drives (drive_guid, entry_json) VALUES (?, ?)",
+                     (guid, entry_json))
+
+
+def delete_removed_drive(guid: str) -> None:
+    with _connection(durable=True) as conn:
+        conn.execute("DELETE FROM removed_drives WHERE drive_guid = ?", (guid,))
 
 
 # ---------------------------------------------------------------------------

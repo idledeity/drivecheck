@@ -149,6 +149,21 @@ describe('App', () => {
     expect(screen.getByTestId('drive-card-d2')).toBeInTheDocument()
   })
 
+  it('shows a removed drive as a phantom card in its place, not as a drive', async () => {
+    const removed = { at: '2026-12-10T00:00:00+00:00', spun_down: true, stopped: true, problems: [], location: null, returning: false }
+    router.state.drives = [makeDrive({ guid: 'c', device: '/dev/sdc' }), makeDrive({ guid: 'a', device: '/dev/sda' }),
+      makeDrive({ guid: 'b', device: '/dev/sdb', removed })]
+    render(<App />)
+    const phantom = await screen.findByRole('group', { name: /Safe to remove/ })
+    expect(screen.queryByTestId('drive-card-b')).toBeNull()
+    const grid = [...phantom.parentElement!.children]
+    expect(grid.map(el => el === phantom ? 'phantom' : el.getAttribute('data-testid')))
+      .toEqual(['drive-card-a', 'phantom', 'drive-card-c'])
+    await userEvent.click(screen.getByRole('button', { name: /Select all/ }))
+    expect(screen.getByTestId('drive-card-a')).toHaveAttribute('data-selected', 'true')
+    expect(screen.getByText('Probe selected (2)')).toBeInTheDocument()
+  })
+
   it('prefers a running job over a queued one as the drive-card-active job', async () => {
     router.state.drives = [makeDrive({ guid: 'd1' })]
     router.state.jobs = [

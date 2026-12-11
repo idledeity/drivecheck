@@ -45,6 +45,7 @@ from drives.storage_stack import reread_partitions
 from drives.bay_leds import LEDS as BAY_LEDS, BayLedError, BayLedMonitor
 from drives.connection import bay_facts, connection_facts
 from drives.locate import LocateError, Locator
+from drives.removed_drives import RemovedDrives
 from drives.spindown import SpinDown, SpinDownError
 from database import db
 from notifications import Dispatcher, Severity
@@ -106,10 +107,13 @@ job_registry = JobRegistry.from_config(
 locator = Locator()
 # Owns every bay LED read and write (SES commands); requests read its cache.
 bay_led_monitor = BayLedMonitor.from_config()
+removed_drives = RemovedDrives(describe=lambda state: _drives_json([state])[0])
+collector.on_scanned = removed_drives.scanned
 spin_down = SpinDown(
     reserve=job_registry.reserve,
     release=job_registry.release,
     in_use=lambda context: (check.refusal if (check := check_destructive(context)).in_use else None),
+    removed=removed_drives,
 )
 notifier = Dispatcher(
     channels=notify_channels.active,
@@ -326,9 +330,18 @@ def _self_test_coverage(rows: list[dict], power_on_hours, recent: dict, latest_r
 
 @app.route("/api/drives")
 def drives():
+    """Every drive, then the recently removed ones as last seen, each with a
+    "removed" entry (drives.removed_drives.served). A drive is never in both."""
     collector.wait_for_scan()
-    stale_after = _stale_after()
     states = collector.get_drive_states()
+    removed = removed_drives.served({s.context.guid for s in states})
+    # Just spun down: registered until the next scan, but no longer there.
+    away = {d["guid"] for d in removed}
+    return jsonify(_drives_json([s for s in states if s.context.guid not in away]) + removed)
+
+
+def _drives_json(states: list) -> list[dict]:
+    stale_after = _stale_after()
     self_tests = db.get_self_tests([s.context.guid for s in states])
     recent = recent_hours()
     result = []
@@ -404,7 +417,7 @@ def drives():
                 },
             },
         })
-    return jsonify(result)
+    return result
 
 
 def _locate_status(guid: str) -> dict | None:
@@ -473,25 +486,17 @@ def set_drive_bay_led(guid):
 @app.route("/api/drives/<guid>/spin-down", methods=["POST"])
 def spin_down_drive(guid):
     """Stop an idle drive and detach it from the system so it can be pulled;
-    its entry in /api/removed-drives. Returns once that's done (several
+    /api/drives then lists it as removed. Returns once that's done (several
     seconds). 409 when the drive has tasks, is in use, or it fails."""
     state = _drive_state(guid)
     if state is None:
         return jsonify({"error": "unknown drive"}), 404
     locator.stop(guid)
     try:
-        return jsonify(spin_down.stop(state))
+        spin_down.stop(state)
     except SpinDownError as e:
         return jsonify({"error": str(e)}), 409
-
-
-@app.route("/api/removed-drives")
-def removed_drives():
-    """Drives spun down and detached since DriveCheck started that haven't
-    come back: {"drives": [{guid, name, model, serial, device, location,
-    at, stopped, problems}]}. stopped false: detached, but the kernel didn't
-    confirm the spin-down."""
-    return jsonify({"drives": spin_down.removed()})
+    return jsonify({"guid": guid})
 
 
 @app.route("/api/removed-drives/<guid>/restore", methods=["POST"])
@@ -506,8 +511,8 @@ def restore_removed_drive(guid):
 
 @app.route("/api/removed-drives/<guid>", methods=["DELETE"])
 def dismiss_removed_drive(guid):
-    """Take a drive off the removed list (it has been pulled)."""
-    spin_down.dismiss(guid)
+    """Forget a removed drive: its phantom card goes."""
+    removed_drives.dismiss(guid)
     return jsonify({"guid": guid})
 
 
@@ -1662,6 +1667,7 @@ if __name__ == "__main__":
 
     user_settings.init()
     db.init()
+    removed_drives.load()
     notifier.start()
     notify_sources.install(notifier.emit, drive_state=_drive_state, running_job=job_registry.executing_job)
     collector.start()

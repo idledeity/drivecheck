@@ -13,7 +13,7 @@ import ConfirmProvider from "./ConfirmProvider"
 import { SmartReadContext, type SmartReadContextValue } from "./smartReadContext"
 import { NotificationsContext, type NotificationsContextValue } from "./notificationsContext"
 import LitBays from "./LitBays"
-import RemovedDrives from "./RemovedDrives"
+import PhantomCard from "./PhantomCard"
 import { spinDownName } from "./spinDown"
 import type { BayLed, BayLeds, Drive, Job, LocateStatus, NotificationAlerts, Settings, SortState, SpinDownState, StorageAck, StorageCheck } from "./types"
 import { driveColorOrder, driveStyles } from "./charts/drivePalette"
@@ -80,6 +80,8 @@ const DRIVES_TIMEOUT_MS = 10_000
 export default function App() {
   const auth = useAuth()
   const [drives, setDrives] = useState<Drive[]>([])
+  // Recently removed: shown as phantom cards, and left out of everything else.
+  const [phantoms, setPhantoms] = useState<Drive[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   // Each drive's last finished task (a job, or a batch's steps), for idle cards.
   const [latestTasks, setLatestTasks] = useState<Record<string, Job[]>>({})
@@ -133,7 +135,12 @@ export default function App() {
       .then(r => {
         if (r.status === 401) { auth.expire(); return }
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        return r.json().then(data => { setDrives(data); setDrivesLoaded(true); setError(null) })
+        return r.json().then((data: Drive[]) => {
+          setDrives(data.filter(d => !d.removed))
+          setPhantoms(data.filter(d => d.removed))
+          setDrivesLoaded(true)
+          setError(null)
+        })
       })
       .catch(() => setError(abort.signal.aborted ? "Backend not responding — retrying…" : "Backend unavailable — retrying…"))
       .finally(() => { clearTimeout(timer); drivesInFlight.current = null })
@@ -449,24 +456,25 @@ export default function App() {
   }
 
   // One at a time: each takes seconds, and drives on one enclosure shouldn't
-  // all change at once. A refusal stays up until dismissed (RemovedDrives).
+  // all change at once. A refusal stays up until dismissed.
   const [spinDown, setSpinDown] = useState<SpinDownState>({ pending: [], failures: [] })
   const handleSpinDown = async (guids: string[]) => {
     const targets = drives.filter(d => guids.includes(d.guid)).map(d => ({ guid: d.guid, name: spinDownName(d) }))
     const names = targets.map(t => t.name)
+    setSelected(prev => prev.filter(g => !guids.includes(g)))
     setSpinDown(prev => ({
-      pending: [...prev.pending, ...names],
+      pending: [...prev.pending, ...guids],
       failures: prev.failures.filter(f => !names.includes(f.name)),
     }))
     for (const { guid, name } of targets) {
       const error = await fetch(`/api/drives/${guid}/spin-down`, { method: "POST" })
         .then(async r => r.ok ? null : ((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`) as string)
         .catch(() => "No answer from the backend, so its state is unknown. Don't pull it yet.")
+      await loadDrives(true)   // its phantom, before the pending state goes
       setSpinDown(prev => ({
-        pending: prev.pending.filter(n => n !== name),
+        pending: prev.pending.filter(g => g !== guid),
         failures: error === null ? prev.failures : [...prev.failures, { name, error }],
       }))
-      if (error === null) setSelected(prev => prev.filter(g => g !== guid))
     }
   }
   const clearSpinDownFailures = () => setSpinDown(prev => ({ ...prev, failures: [] }))
@@ -522,6 +530,9 @@ export default function App() {
     [drives, sort, jobs],
   )
 
+  // Phantoms keep their place among the live cards.
+  const cards = useMemo(() => sortDrives([...drives, ...phantoms], sort, jobs), [drives, phantoms, sort, jobs])
+
   // Each drive's history-chart color, as Health > Trends assigns it, for the
   // trend popovers on its card. Keyed on the order so the styles (and the
   // memoized charts in an open popover) survive the 2s poll.
@@ -553,12 +564,19 @@ export default function App() {
           onSortChange={setSort}
         />
       </div>
-      <RemovedDrives spinDown={spinDown} onClearFailures={clearSpinDownFailures} />
+      {spinDown.failures.length > 0 && (
+        <div className="status-error" role="alert">
+          {spinDown.failures.map(f => <div key={f.name}>Couldn't spin down {f.name}: {f.error}</div>)}
+          <button className="text-link-btn" onClick={clearSpinDownFailures}>Dismiss</button>
+        </div>
+      )}
       <LitBays drives={drives} />
-      {drives.length === 0
+      {cards.length === 0
         ? <p className="status-scanning">{drivesLoaded ? "No drives found." : "Scanning…"}</p>
         : <div className="card-grid">
-            {sortedDrives.map(d => (
+            {cards.map(d => d.removed || spinDown.pending.includes(d.guid) ? (
+              <PhantomCard key={d.guid} drive={d} onChanged={() => loadDrives(true)} />
+            ) : (
               <DriveCard
                 key={d.guid}
                 drive={d}

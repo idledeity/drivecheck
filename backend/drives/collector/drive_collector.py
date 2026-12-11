@@ -57,6 +57,7 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, fields, replace
 from datetime import datetime
@@ -311,6 +312,9 @@ class Collector:
         # Per-drive, per-channel ("telemetry", "snapshot", "vitals") next-due times,
         # epoch seconds. Collector-internal scheduling state, not part of DriveState.
         self._schedules: dict[str, dict[str, float]] = {}
+        # Called after each scan with (the drives registered, those it dropped),
+        # outside self._lock: drives.removed_drives' hook.
+        self.on_scanned: Callable[[list[DriveState], list[DriveState]], None] | None = None
         self._lock = threading.Lock()
         self._poll_lock = threading.Lock()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="collector")
@@ -896,12 +900,18 @@ class Collector:
             logger.debug("reconcile: %d unknown descriptor(s) to discover", len(unknown))
             self._discover(unknown, matched_guids, now)
 
-        self._remove_gone_drives(matched_guids)
+        gone = self._remove_gone_drives(matched_guids)
         self._refresh_block_devices()
         self._recompute_phase_fractions()
         with self._lock:
             registered = set(self._drive_states)
+            states = list(self._drive_states.values())
         notify.drives_present(registered)
+        if self.on_scanned is not None:
+            try:
+                self.on_scanned(states, gone)
+            except Exception:
+                logger.exception("after-scan hook failed")
 
     def _refresh_block_devices(self) -> None:
         """Re-resolve every drive's block device by serial.
@@ -1085,8 +1095,10 @@ class Collector:
             state.attachment.active_index = 0
             self._sync_primary(state)
 
-    def _remove_gone_drives(self, matched_guids: set[str]) -> None:
-        """Remove drives from the registry that were absent from the latest scan."""
+    def _remove_gone_drives(self, matched_guids: set[str]) -> list[DriveState]:
+        """Remove drives from the registry that were absent from the latest
+        scan; those removed."""
+        removed: list[DriveState] = []
         with self._lock:
             gone = [g for g in self._drive_states if g not in matched_guids]
             for g in gone:
@@ -1097,6 +1109,7 @@ class Collector:
                     state.traits.serial or "no serial",
                     state.context.descriptor.device_name,
                 )
-                del self._drive_states[g]
+                removed.append(self._drive_states.pop(g))
                 self._schedules.pop(g, None)
                 self._last_io_at.pop(g, None)
+        return removed

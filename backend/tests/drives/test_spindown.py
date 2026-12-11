@@ -9,7 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from database import db
 from drives import spindown
+from drives.removed_drives import RemovedDrives
 from drives.spindown import SpinDown, SpinDownError
 
 HELPER_SOURCE = Path(__file__).resolve().parents[3] / "scripts" / "drivecheck-spindown"
@@ -60,16 +62,17 @@ def rig(tmp_path, monkeypatch):
             _detach(r.sysfs, args[4])
         return subprocess.CompletedProcess(args, code, out, err)
     monkeypatch.setattr(spindown.subprocess, "run", run)
-    r.spin = SpinDown(lambda g: not r.busy, r.released.append, lambda c: r.in_use, sysfs=r.sysfs, appear_s=0)
+    db.init()
+    r.removed = RemovedDrives(lambda state: {"guid": state.context.guid}, sysfs=r.sysfs)
+    r.spin = SpinDown(lambda g: not r.busy, r.released.append, lambda c: r.in_use, r.removed, appear_s=0)
     return r
 
 
 def test_stops_the_drive_and_remembers_it(rig):
-    entry = rig.spin.stop(_state(bay="3"))
+    rig.spin.stop(_state())
     assert rig.calls == [["stop", "sdb"]]
-    assert (entry["device"], entry["serial"], entry["location"], entry["stopped"]) == ("sdb", "S1", "bay 3", True)
-    assert rig.spin.removed() == [entry]
-    assert not any(k.startswith("_") for k in entry)
+    entry = rig.removed.get("g1")
+    assert (entry["spun_down"], entry["stopped"], entry["wwid"], entry["address"]) == (True, True, "naa.1", "7:0:1:0")
     assert rig.released == ["g1"]
 
 
@@ -83,7 +86,7 @@ def test_refuses_without_touching_the_drive(rig, setup, message):
         setattr(rig, k, v)
     with pytest.raises(SpinDownError, match=message):
         rig.spin.stop(_state())
-    assert rig.calls == [] and rig.spin.removed() == []
+    assert rig.calls == [] and rig.removed.get("g1") is None
     assert rig.released == ([] if rig.busy else ["g1"])
 
 
@@ -110,7 +113,7 @@ def test_a_failed_helper_is_never_safe_to_remove(rig, result, message):
     rig.result = result
     with pytest.raises(SpinDownError, match=message):
         rig.spin.stop(_state())
-    assert rig.spin.removed() == [] and rig.released == ["g1"]
+    assert rig.removed.get("g1") is None and rig.released == ["g1"]
 
 
 def test_says_to_install_a_missing_helper(rig, monkeypatch):
@@ -121,14 +124,9 @@ def test_says_to_install_a_missing_helper(rig, monkeypatch):
 
 def test_detached_without_a_confirmed_stop_says_so(rig):
     rig.result = (0, json.dumps({"stopped": False, "problems": ["Start/Stop Unit failed"]}), "")
-    entry = rig.spin.stop(_state())
-    assert entry["stopped"] is False and entry["problems"] == ["Start/Stop Unit failed"]
-
-
-def test_a_drive_that_is_back_under_any_name_is_dropped(rig):
     rig.spin.stop(_state())
-    _add_disk(rig.sysfs, "sdz", "7:0:9:0", "naa.1")
-    assert rig.spin.removed() == []
+    entry = rig.removed.get("g1")
+    assert entry["stopped"] is False and entry["problems"] == ["Start/Stop Unit failed"]
 
 
 def test_restore_rescans_the_drives_address(rig, monkeypatch):
@@ -141,21 +139,17 @@ def test_restore_rescans_the_drives_address(rig, monkeypatch):
     monkeypatch.setattr(spindown.subprocess, "run", run_and_attach)
     rig.spin.restore("g1")
     assert rig.calls[-1] == ["restore", "7:0:1:0"]
-    assert rig.spin.removed() == []
 
 
 def test_restore_that_brings_nothing_back_keeps_the_entry(rig):
     rig.spin.stop(_state())
     with pytest.raises(SpinDownError, match="hasn't come back"):
         rig.spin.restore("g1")
-    assert len(rig.spin.removed()) == 1
+    assert rig.removed.get("g1") is not None
 
 
-def test_dismiss(rig):
-    rig.spin.stop(_state())
-    rig.spin.dismiss("g1")
-    assert rig.spin.removed() == []
-    with pytest.raises(SpinDownError):
+def test_restore_needs_a_removed_drive(rig):
+    with pytest.raises(SpinDownError, match="isn't waiting"):
         rig.spin.restore("g1")
 
 

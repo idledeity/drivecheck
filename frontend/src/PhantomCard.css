@@ -1,0 +1,23 @@
+/* ── Phantom card (PhantomCard): a drive that's gone, or going ── */
+
+.phantom-card {
+  background: none;
+  border: 1px dashed var(--bd2);
+  box-shadow: none;
+  cursor: default;
+  padding: 8px 10px;
+  gap: 6px;
+}
+/* Only who it was is faded: what to do about it must stay readable. */
+.phantom-faded { opacity: 0.5; display: flex; flex-direction: column; gap: 3px; }
+.phantom-name { font-size: 12px; font-weight: 600; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phantom-state { font-size: 11px; line-height: 1.4; color: var(--t3); }
+.phantom-title { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--t2); }
+.phantom-at { margin-left: auto; font-weight: 400; font-size: 10.5px; }
+.phantom-problem { color: var(--re); }
+.phantom-actions { display: flex; gap: 6px; margin-top: auto; }
+
+.phantom-safe { border-color: var(--gn); }
+.phantom-safe .phantom-title { color: var(--gn); }
+.phantom-unconfirmed, .phantom-gone, .phantom-stopping { border-color: var(--wa); }
+.phantom-unconfirmed .phantom-title, .phantom-gone .phantom-title, .phantom-stopping .phantom-title { color: var(--wa); }

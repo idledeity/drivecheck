@@ -676,3 +676,16 @@ def test_a_reset_power_on_counter_is_found_from_kept_self_tests(monkeypatch):
     snapshot = collector._run_telemetry(collector._drive_states["g1"], 0)
     assert snapshot.telemetry.signals.reset_hours == 60141
     assert next(f for f in snapshot.health.factors if f["key"] == "power_on_hours")["value"].startswith("≥60,241 h")
+
+
+def test_each_scan_reports_the_drives_present_and_those_gone(monkeypatch):
+    bays = _Bays(sdb="SER-A", sdc="SER-B")
+    collector = _collector_over(monkeypatch, bays)
+    seen = []
+    # Outside the collector's lock: the hook reads the collector.
+    collector.on_scanned = lambda present, gone: seen.append(
+        (sorted(s.traits.serial for s in present), [s.traits.serial for s in gone], len(collector.get_drive_states())))
+    collector._run_scan(0)
+    del bays.bays["sdb"]
+    collector._run_scan(1)
+    assert seen == [(["SER-A", "SER-B"], [], 2), (["SER-B"], ["SER-A"], 1)]

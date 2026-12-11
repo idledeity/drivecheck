@@ -393,6 +393,8 @@ export type Drive = {
   bay_leds: BayLeds | null
   /** What's on the drive: partitions, filesystems, arrays; null before the first read. */
   storage: DriveStorage | null
+  /** Only on a drive that was removed: everything else is as last seen. */
+  removed?: RemovedInfo
 }
 
 /** backend drives/locate.py status, plus the server's time (`now`) so the
@@ -503,22 +505,20 @@ export interface BaySlot extends BayLeds {
 }
 
 /** GET /api/bay-leds: an SES enclosure and its bays. */
-/** GET /api/removed-drives (backend drives/spindown.py): a drive spun down and
- *  detached so it can be pulled. */
-export interface RemovedDrive {
-  guid: string
-  name: string
-  model: string | null
-  serial: string | null
-  device: string
-  location: string | null  // the bay to pull, when known
+/** A removed drive's entry in /api/drives (backend drives/removed_drives.py). */
+export interface RemovedInfo {
   at: string
-  /** False: detached, but the kernel didn't confirm the spin-down. */
+  /** Detached on purpose; false: it vanished. */
+  spun_down: boolean
+  /** spun_down only. False: the kernel didn't confirm the drive stopped. */
   stopped: boolean
   problems: string[]       // what the kernel logged going wrong
+  location: string | null  // the enclosure slot it was in, when known
+  /** The system has the disk again; the next scan makes it a live drive. */
+  returning: boolean
 }
 
-/** Spin-downs under way or refused, by drive name. */
+/** Spin-downs under way (drive guids), and those refused, by drive name. */
 export interface SpinDownState {
   pending: string[]
   failures: { name: string; error: string }[]
