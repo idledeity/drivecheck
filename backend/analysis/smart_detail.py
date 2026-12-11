@@ -194,7 +194,7 @@ _ATA_NAMED: dict[int, tuple[str, str, str, str, str | None]] = {
     196: ("media",     "reallocation_events",   "Reallocation events",         "count", None),
     197: ("media",     "pending_sectors",       "Pending sectors",             "count", "pending"),
     198: ("media",     "offline_uncorrectable", "Offline uncorrectable",       "count", "uncorrected"),
-    187: ("media",     "reported_uncorrect",    "Reported uncorrectable",      "count", None),
+    187: ("media",     "reported_uncorrect",    "Reported uncorrectable",      "count", "reported_uncorrect"),
     183: ("media",     "runtime_bad_blocks",    "Runtime bad blocks",          "count", None),
     199: ("interface", "crc_errors",            "UDMA CRC errors",             "count", "crc_errors"),
     188: ("interface", "command_timeouts",      "Command timeouts",            "count", None),

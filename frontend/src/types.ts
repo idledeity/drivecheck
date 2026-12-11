@@ -356,6 +356,8 @@ export type Drive = {
   pending: number | null
   load_unload_cycles: number | null
   uncorrected: number | null
+  /** ATA only (attribute 187): errors reported to the host. */
+  reported_uncorrect?: number | null
   crc_errors: number | null
   smart_passed: boolean | null
   /** Since power-on (the PHY logs reset), so it can fall. */

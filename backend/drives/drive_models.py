@@ -210,6 +210,7 @@ class DCSignals:
     attr 05 raw         → reallocated        ← scsi_grown_defect_list
     attr C5 raw         → pending            ← (closest: read uncorrected errors)
     attr C6 raw         → uncorrected        ← scsi_error_counter_log uncorrected
+    attr BB raw         → reported_uncorrect ← (ATA only; None for SAS)
     attr C7 raw         → crc_errors         ← non-medium error count
     attr C4 raw         → reallocated_events ← (ATA only; None for SAS)
     attr C1 raw         → load_unload_cycles ← scsi_start_stop_cycle_counter
@@ -233,6 +234,7 @@ class DCSignals:
     reallocated: int         | None = None
     pending: int             | None = None   # ATA only (0xC5); None for SAS/NVMe
     uncorrected: int         | None = None
+    reported_uncorrect: int  | None = None   # ATA only (0xBB): errors reported to the host
     crc_errors: int          | None = None
     reallocated_events: int  | None = None
     load_unload_cycles: int  | None = None   # ATA (0xC1) and SAS; None for NVMe

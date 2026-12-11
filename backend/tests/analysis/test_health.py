@@ -97,7 +97,33 @@ def test_attribute_failed_in_the_past_is_degraded_but_old_heat_is_not():
     assert score_health(_ok(), {"smart_attributes": [heat]}).health_status == "Healthy"
 
 
-def test_only_the_latest_self_test_failing_counts():
+def _test(label, report, value="x"):
+    return {"key": "t", "label": label, "value": value, "drive_report": report}
+
+
+@pytest.mark.parametrize("log, counts", [     # newest first
+    ([("Short offline", "ok"), ("Extended offline", "failed")], True),
+    ([("Conveyance offline", "ok"), ("Extended offline", "failed")], True),
+    ([("Extended offline", "marginal"), ("Extended offline", "failed")], True),    # aborted
+    ([("Extended offline", "ok"), ("Extended offline", "failed")], False),
+    ([("Extended captive", "ok"), ("Extended offline", "failed")], False),
+    ([("Extended offline", "ok"), ("Short offline", "failed")], False),
+    ([("Short offline", "ok"), ("Short offline", "failed")], False),
+    ([("Short offline", "ok"), ("Extended offline", "ok"), ("Extended offline", "failed")], False),
+    ([("Background short", "ok"), ("Background long", "failed")], True),           # SAS
+    ([("Foreground long", "ok"), ("Background long", "failed")], False),
+])
+def test_a_failed_self_test_counts_until_one_that_covers_as_much_passes(log, counts):
+    health = score_health(_ok(), {"self_test_log": [_test(*entry) for entry in log]})
+    assert [f["key"] for f in health.factors] == (["self_test"] if counts else [])
+
+
+def test_a_self_test_still_running_has_not_cleared_a_failure():
+    log = [_test("Extended offline", "ok", "Self-test routine in progress"), _test("Extended offline", "failed")]
+    assert score_health(_ok(), {"self_test_log": log}).health_status == "Failing"
+
+
+def test_only_a_self_test_failure_not_passed_since_counts():
     failed = {"key": "t0", "label": "Extended offline", "value": "Completed: read failure", "drive_report": "failed"}
     passed = {"key": "t0", "label": "Extended offline", "value": "Completed without error", "drive_report": "ok"}
     assert score_health(_ok(), {"self_test_log": [failed, passed]}).health_status == "Failing"
@@ -112,7 +138,7 @@ def test_one_reallocated_sector_is_degraded():
     assert health.signal_flags["reallocated"] == "warn"
 
 
-@pytest.mark.parametrize("signal", ["pending", "uncorrected", "reallocated"])
+@pytest.mark.parametrize("signal", ["pending", "uncorrected", "reported_uncorrect", "reallocated"])
 def test_media_counts_fall_with_each_tenfold(signal):
     scores = [score_health(_ok(**{signal: n})).health_pct for n in (1, 10, 100, 1000)]
     assert scores == sorted(scores, reverse=True) and len(set(scores)) == 4
@@ -269,8 +295,8 @@ def test_growth_in_the_window_lowers_the_score_below_the_count_alone():
     health = _growing(8, [(40, 6), (2, 7)])
     growing = _factor(health, "reallocations_growing")
     assert growing["value"] == "+2 in 30 days (6 → 8)"
-    assert growing["role"] == "adds" and growing["kind"] == "media"
-    assert _factor(health, "reallocated")["role"] == "start"
+    assert growing["role"] == "start" and growing["kind"] == "media"
+    assert _factor(health, "reallocated")["role"] == "adds"
     assert health.health_pct < score_health(_ok(reallocated=8)).health_pct
     assert health.health_status == "Degraded"
 
@@ -294,10 +320,10 @@ def test_changes_after_the_read_are_not_seen():
         f["key"] for f in _growing(6, [(40, 6), (1, 9)], at=_days_ago(3)).factors]
 
 
-def test_a_new_reallocation_costs_little_and_many_cost_a_lot():
+def test_even_one_new_reallocation_counts_and_many_cost_a_lot():
     one = _factor(_growing(1, [(40, 0)]), "reallocations_growing")["standalone"]
     many = _factor(_growing(100, [(40, 0)]), "reallocations_growing")["standalone"]
-    assert one >= 80 and many < 50
+    assert one == 60 and many == 35
 
 
 def test_without_a_read_time_or_history_growth_is_not_judged():
@@ -305,7 +331,8 @@ def test_without_a_read_time_or_history_growth_is_not_judged():
 
 
 def test_the_scorer_asks_for_the_reallocated_history_it_judges():
-    assert DEFAULT_SCORER.history_needs == {"reallocated": timedelta(days=30), "uncorrected": timedelta(days=30)}
+    assert DEFAULT_SCORER.history_needs == {
+        s: timedelta(days=30) for s in ("reallocated", "uncorrected", "reported_uncorrect", "pending")}
     assert Scorer(name="other", tests=(_OneFactor(),), combiner=_Halver()).history_needs == {}
 
 
@@ -341,7 +368,7 @@ def test_a_drive_with_an_old_bad_patch_since_rewritten_is_degraded_not_failing()
     history = {"uncorrected": [(_days_ago(40), 7.0)],
                "reallocated": [(_days_ago(40), 5.0), (_days_ago(2), 7.0)]}
     health = score_health(_ok(uncorrected=7, reallocated=7, pending=0, power_on_hours=54_052), at=_AT, history=history)
-    assert health.health_status == "Degraded" and 55 <= health.health_pct <= 65
+    assert health.health_status == "Degraded" and 40 <= health.health_pct <= 55
 
 
 def test_power_on_hours_count_the_hours_a_counter_reset_took_away():
@@ -351,3 +378,21 @@ def test_power_on_hours_count_the_hours_a_counter_reset_took_away():
     assert poh["standalone"] == _factor(score_health(_ok(power_on_hours=67309)), "power_on_hours")["standalone"]
     no_reset = SignalCurves().evaluate(HealthFacts(signals=_ok(power_on_hours=7168, reset_hours=0)))
     assert next(f for f in no_reset if f.key == "power_on_hours").value == "7,168 h"
+
+
+# ── pending and reported uncorrectable: growing ──────────────────────────────
+
+def test_pending_growth_counts_only_while_sectors_are_still_pending():
+    history = {"pending": [(_days_ago(40), 0.0), (_days_ago(5), 108.0)]}
+    still = score_health(_ok(pending=8), at=_AT, history=history)
+    assert _factor(still, "pending_growing")["value"] == "+108 in 30 days (0 → 8)"
+    rewritten = score_health(_ok(pending=0), at=_AT, history=history)
+    assert rewritten.factors == []
+
+
+def test_reported_uncorrectable_errors_score_as_uncorrected_ones_do():
+    history = {"reported_uncorrect": [(_days_ago(40), 7.0)]}
+    settled = score_health(_ok(reported_uncorrect=7), at=_AT, history=history)
+    assert settled.health_pct == score_health(_ok(uncorrected=7)).health_pct
+    grown = score_health(_ok(reported_uncorrect=8), at=_AT, history=history)
+    assert _factor(grown, "reported_uncorrect_growing")["standalone"] == 50

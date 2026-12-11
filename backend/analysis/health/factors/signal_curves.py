@@ -30,6 +30,7 @@ SIGNAL_FACTORS: dict[str, SignalFactor] = {
     "pending": SignalFactor(MEDIA, "Pending sectors", 0.35,
                             log_curve([(1, 55), (10, 42), (100, 28), (1000, 15), (10_000, 8)])),
     "uncorrected": SignalFactor(MEDIA, "Uncorrected errors", 0.3, _SETTLED_MEDIA),
+    "reported_uncorrect": SignalFactor(MEDIA, "Reported uncorrectable errors", 0.3, _SETTLED_MEDIA),
     "reallocated": SignalFactor(MEDIA, "Reallocated sectors", 0.3, _SETTLED_MEDIA),
     "power_on_hours": SignalFactor(WEAR, "Power-on hours", 0.2,
                                    linear_curve([(40_000, 100), (50_000, 96), (70_000, 89), (100_000, 82)]), " h"),

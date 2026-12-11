@@ -3,9 +3,16 @@ analysis.health.factors.counts_growing — Media counts that rose recently. A
 count still rising is the clearest sign a drive is failing, more than how many
 it has (judged by signal_curves): reallocations mean the drive is still
 finding sectors it must replace, uncorrected errors that it recently couldn't
-read data at all. Every rise in the window counts (including pending sectors
-resolved by remapping them); a count that stops rising loses this factor once
-the window passes.
+read data at all, pending sectors that it can't now. Every rise in the window
+counts; a count that stops rising loses this factor once the window passes.
+Pending sectors count as growing only while some are still pending: once
+rewritten or remapped they're dealt with (and a remap counts as a
+reallocation).
+
+The curves follow Backblaze's drives (scripts/score_backblaze.py): of those
+whose count had risen in the last month, the share failing within 90 days was
+8-9% for a single reallocation, about 12% for a few pending sectors, 11-14%
+for a few reported uncorrectable errors, against 0.4% of all drives.
 
 Uncorrected counts are often lifetime totals (SAS, NVMe) that never go down,
 so their standing count weighs no more than reallocations: recent ones carry
@@ -28,16 +35,20 @@ class Growth:
     label: str
     curve: Curve
     weight: float
+    while_nonzero: bool = False     # only growing while the count isn't back to 0
 
+
+_UNREADABLE = log_curve([(1, 50), (10, 37), (100, 24), (1000, 12), (10_000, 6)])
 
 GROWTH = (
-    # A few new reallocations (e.g. a write test remapping weak sectors) cost
-    # little more than the count; tens and up are a drive still losing sectors.
+    # Even one new reallocation is a drive still losing sectors.
     Growth("reallocated", "reallocations_growing", "Reallocations growing",
-           log_curve([(1, 85), (10, 65), (100, 45), (1000, 25), (10_000, 12)]), 0.35),
+           log_curve([(1, 60), (10, 50), (100, 35), (1000, 20), (10_000, 10)]), 0.35),
     # Data the drive couldn't read, recently: judged as pending sectors are.
-    Growth("uncorrected", "uncorrected_growing", "Uncorrected errors growing",
-           log_curve([(1, 50), (10, 37), (100, 24), (1000, 12), (10_000, 6)]), 0.35),
+    Growth("uncorrected", "uncorrected_growing", "Uncorrected errors growing", _UNREADABLE, 0.35),
+    Growth("reported_uncorrect", "reported_uncorrect_growing", "Reported uncorrectable errors growing",
+           _UNREADABLE, 0.35),
+    Growth("pending", "pending_growing", "Pending sectors growing", _UNREADABLE, 0.35, while_nonzero=True),
 )
 
 
@@ -52,7 +63,7 @@ class CountsGrowing:
         for g in GROWTH:
             current = getattr(facts.signals, g.signal)
             changes = facts.history.get(g.signal) or []
-            if current is None or not changes:
+            if current is None or not changes or (g.while_nonzero and not current):
                 continue
             # The value at the window's start (or the first reading, if the
             # drive was first read within it), every value since, this read's.

@@ -138,6 +138,9 @@ def _map_ata(data: dict, logical_block_size: int | None = None) -> DCSignals:
         reallocated=attrs.get(0x05),
         pending=attrs.get(0xC5),
         uncorrected=attrs.get(0xC6),
+        # 187: reads the drive gave up on and told the host about. Unlike 198
+        # it counts in normal use, not only in offline scans.
+        reported_uncorrect=attrs.get(0xBB),
         crc_errors=attrs.get(0xC7),
         reallocated_events=attrs.get(0xC4),
         # 193 Load_Cycle_Count: heads parked onto / loaded off the ramp. A

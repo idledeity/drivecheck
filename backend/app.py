@@ -375,6 +375,7 @@ def _drives_json(states: list) -> list[dict]:
             "reallocated": signals.reallocated,
             "pending": signals.pending,
             "uncorrected": signals.uncorrected,
+            "reported_uncorrect": signals.reported_uncorrect,
             "crc_errors": signals.crc_errors,
             "load_unload_cycles": signals.load_unload_cycles,
             "smart_passed": signals.smart_passed,

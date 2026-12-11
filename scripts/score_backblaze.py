@@ -39,6 +39,7 @@ from analysis.health import score_health          # noqa: E402
 from drives.drive_models import DCSignals          # noqa: E402
 
 ATTRS = (5, 9, 10, 184, 187, 188, 193, 194, 196, 197, 198, 199)
+GROWING = (("reallocated", 5), ("uncorrected", 198), ("reported_uncorrect", 187), ("pending", 197))
 HISTORY_DAYS = (28, 21, 14, 7)      # reads before the observation date, for growth
 # Too small to be hard drives in this fleet, or known SSD / virtual models.
 _NOT_HDD = ("SSD", "DELLBOSS", "MTFD", "SSDSC", "CT250", "WDS", "ZA", "MZ7", "Micron")
@@ -96,7 +97,7 @@ def signals_of(a):
     hours = a[9] if a[9] is not None and a[9] <= MAX_HOURS else None
     return DCSignals(smart_passed=True, power_on_hours=hours, temp=a[194] & 0xFF if a[194] is not None else None,
                      reallocated=a[5], pending=a[197], uncorrected=a[198], crc_errors=a[199],
-                     reallocated_events=a[196], load_unload_cycles=a[193])
+                     reported_uncorrect=a[187], reallocated_events=a[196], load_unload_cycles=a[193])
 
 
 class Drive:
@@ -118,12 +119,12 @@ def observe(cache, obs, horizon, failures):
         if fail and fail <= obs:
             continue
         d.failed = bool(fail and fail <= end)
-        hist = {"reallocated": [], "uncorrected": []}
+        hist = {sig: [] for sig, _ in GROWING}
         d.grown = {}
         olds = [(day, dict(zip(ATTRS, rows[serial][1:]))) for day, rows in past if serial in rows]
         for day, old in olds:
             t = datetime(day.year, day.month, day.day, tzinfo=UTC)
-            for sig, attr in (("reallocated", 5), ("uncorrected", 198)):
+            for sig, attr in GROWING:
                 if old[attr] is not None:
                     hist[sig].append((t, old[attr]))
         if olds:
@@ -186,7 +187,7 @@ def report(drives, horizon):
     for pct in (.5, 1, 2, 5):
         k = int(len(ranked) * pct / 100)
         print(f"  worst {pct}% : {sum(d.failed for d in ranked[:k]) / total:.0%} of failures")
-    signals = ((5, "reallocated"), (197, "pending"), (198, "uncorrected"), (187, "reported uncorrect (unscored)"),
+    signals = ((5, "reallocated"), (197, "pending"), (198, "uncorrected"), (187, "reported uncorrect"),
                (188, "command timeout (unscored)"), (184, "end-to-end (unscored)"), (10, "spin retry (unscored)"), (199, "CRC"))
     for attr, name in signals:
         get = lambda d, a=attr: None if d.a[a] is None else _low16(d.a[a]) if a == 188 else d.a[a]   # noqa: E731
@@ -204,7 +205,7 @@ def report(drives, horizon):
     clean = [d for d in drives if d.score >= 80]
     print("\nUnscored signals on drives scored Healthy or Aging\n" + head)
     line("all Healthy/Aging", clean, horizon)
-    for attr, name in signals[3:7]:
+    for attr, name in signals[4:7]:
         line(f"{name} > 0", [d for d in clean if d.a[attr] and (attr != 188 or _low16(d.a[attr]))], horizon)
     print("\nPower-on hours (drives with no media errors)\n" + head)
     no_media = [d for d in drives if not (d.a[5] or d.a[197] or d.a[198] or d.a[187])]

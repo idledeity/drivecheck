@@ -23,6 +23,7 @@ export const SIGNALS: Record<string, SignalDescriptor> = {
   reallocated:        { label: "Realloc",    name: "Reallocated sectors", format: count },
   pending:            { label: "Pending",    name: "Pending sectors",     format: count },
   uncorrected:        { label: "Uncorr",     name: "Uncorrected errors",  format: count },
+  reported_uncorrect: { label: "Rep Uncorr", name: "Reported uncorrectable errors", format: count },
   crc_errors:         { label: "CRC Err",    name: "CRC errors",          format: count },
   load_unload_cycles: { label: "Ld/UL",      name: "Load/unload cycles",  format: count },
   temp:               { label: "Temp",       name: "Temperature",         format: v => `${v}°C` },
@@ -38,7 +39,8 @@ export const SIGNALS: Record<string, SignalDescriptor> = {
 // The signals the Health tab's report lists, in order (smart_passed has its
 // own line there; reallocated_events isn't part of the live drive payload).
 export const REPORT_SIGNALS = [
-  "power_on_hours", "reallocated", "pending", "uncorrected", "crc_errors", "link_errors", "load_unload_cycles",
+  "power_on_hours", "reallocated", "pending", "uncorrected", "reported_uncorrect", "crc_errors", "link_errors",
+  "load_unload_cycles",
   "temp", "data_written", "data_read",
 ]
 

@@ -537,6 +537,7 @@ Named without a `dc_` prefix — the `DCSignals` namespace makes them unambiguou
 | `reallocated` | attr 05 raw | `scsi_grown_defect_list` |
 | `pending` | attr C5 raw | read uncorrected errors (closest equivalent) |
 | `uncorrected` | attr C6 raw | `scsi_error_counter_log` uncorrected |
+| `reported_uncorrect` | attr BB raw | (ATA only; None for SAS) |
 | `crc_errors` | attr C7 raw | non-medium error count |
 | `reallocated_events` | attr C4 raw | (ATA only; None for SAS) |
 | `smart_passed` | ATA overall status | `smart_status.passed` |
@@ -590,12 +591,15 @@ scorer today, no settings UI yet):
   cycle counts against the drive's own rating and NVMe wear), `drive_verdict`
   (one factor for everything the drive says about itself: overall FAILED,
   attribute at its own threshold, NVMe critical warning = 10; attribute failed
-  in the past = 75), `self_test` (latest failed = 30), `counts_growing`
+  in the past = 75), `self_test` (a failure no later test covering as
+  much has passed = 30; a short pass doesn't clear a failed long test),
+  `counts_growing`
   (every rise in the 30 days up to the read; gone once 30 days pass without
-  one: `reallocated` +1 → 85 … +10,000 → 12, `uncorrected` +1 → 50 … +10,000 → 6
-  (as pending); both weight 0.35 and flag their signal — a signal judged
-  by several factors takes the worst flag). Standing `uncorrected` is judged
-  like `reallocated` (same curve, 0.3): on SAS/NVMe it's a lifetime count of
+  one: `reallocated` +1 → 60 … +10,000 → 10; `uncorrected`, `reported_uncorrect`
+  and `pending` +1 → 50 … +10,000 → 6, `pending` only while some still are; all
+  weight 0.35 and flag their signal — a signal judged
+  by several factors takes the worst flag). Standing `uncorrected` and
+  `reported_uncorrect` are judged like `reallocated` (same curve, 0.3): on SAS/NVMe it's a lifetime count of
   failed reads, often long since dealt with; recency carries the weight.
 - Combiner `combiners/worst_first.py`: worst factor is the start; each other
   multiplies what's left by `1 − weight × (100 − standalone)/100` (weights:
@@ -604,6 +608,8 @@ scorer today, no settings UI yet):
   ≥ 95; an answering drive ≥ 1. Bands: Healthy ≥95 · Aging ≥80 · Degraded ≥40
   · Failing ≥15 · Critical below. Flag warn once a factor costs anything, crit
   below 40. Wear and environment are never crit; `link_errors` isn't scored.
+- `scripts/score_backblaze.py` measures the score against Backblaze's drives
+  (which later failed): run it before and after changing a curve or weight.
 - Tests must stay pure and fast: the history chart rescores every point.
   Each history point (and a job's before/after summary) is scored with its
   signals plus the latest full read's extras at or before it

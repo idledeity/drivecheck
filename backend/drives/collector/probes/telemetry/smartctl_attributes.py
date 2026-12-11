@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # ATA SMART attribute IDs that map onto a DCSignals field (see smartctl_telemetry._map_ata).
 _ATA_SIGNAL_IDS = {
     5: "reallocated", 9: "power_on_hours", 190: "temp", 194: "temp",
-    197: "pending", 198: "uncorrected", 199: "crc_errors",
+    187: "reported_uncorrect", 197: "pending", 198: "uncorrected", 199: "crc_errors",
 }
 
 

@@ -86,3 +86,15 @@ def test_sas_temperature_falls_back_to_the_environmental_reports(parsed):
 
 def test_smart_support_as_a_bare_bool_from_older_smartctl():
     build_smart_detail({"device": {"protocol": "ATA"}, "smart_support": True})
+
+
+def test_reported_uncorrectable_errors_count_when_the_offline_count_is_zero(parsed):
+    signals, extras = parsed("hp_reported_uncorrect")
+    assert (signals.reported_uncorrect, signals.uncorrected) == (1, 0)
+    assert score_health(signals, extras).health_status == "Degraded"
+
+
+def test_short_passes_do_not_hide_the_failed_extended_test_before_them(parsed):
+    signals, extras = parsed("hitachi_sata_failing")
+    factor = next(f for f in score_health(signals, extras).factors if f["key"] == "self_test")
+    assert factor["label"] == "Failed self-test not passed since"

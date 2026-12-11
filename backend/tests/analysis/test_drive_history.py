@@ -67,15 +67,15 @@ def test_signals_are_sent_only_where_they_change_with_the_carried_in_value_at_th
 def test_health_is_scored_per_poll_and_sent_only_when_it_changes():
     _signals("g1", "2026-01-01T13:00:00+00:00")
     _signals("g1", "2026-01-01T14:00:00+00:00", temp=31)                  # signal moves, score doesn't
-    _signals("g1", "2026-01-01T15:00:00+00:00", reallocated=1)            # one, and growing: 75 Degraded
+    _signals("g1", "2026-01-01T15:00:00+00:00", reallocated=1)            # one, and growing: 56 Degraded
     _signals("g1", "2026-01-01T16:00:00+00:00", reallocated=1, smart_passed=False)   # the drive says it's failing
 
     health = build_history(["g1"], "24h", now=NOW)["drives"]["g1"]["health"]
 
     assert [(p["t"], p["health_pct"], p["health_status"]) for p in health] == [
         ("2026-01-01T13:00:00+00:00", 100, "Healthy"),
-        ("2026-01-01T15:00:00+00:00", 75, "Degraded"),
-        ("2026-01-01T16:00:00+00:00", 9, "Critical"),
+        ("2026-01-01T15:00:00+00:00", 56, "Degraded"),
+        ("2026-01-01T16:00:00+00:00", 8, "Critical"),
     ]
 
 
@@ -87,7 +87,7 @@ def test_each_health_point_carries_the_factors_that_made_it():
 
     assert health[0]["factors"] == [] and health[0]["floor"] is None
     assert [(f["key"], f["role"], f["points"]) for f in health[1]["factors"]] == [
-        ("reallocated", "start", 79), ("reallocations_growing", "adds", -4.1)]
+        ("reallocations_growing", "start", 60), ("reallocated", "adds", -3.8)]
 
 
 def test_first_readings_are_each_signals_earliest_reported_value_in_or_before_the_range():
