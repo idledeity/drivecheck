@@ -11,10 +11,12 @@ const failing = makeDrive({
   self_test_coverage: {
     latest: {
       short: { protocol: 'scsi', type_code: 1, type: 'Background short', kind: 'short', result: 'Completed', drive_report: 'ok',
-               hours: 51600, age_hours: 80, in_drive_log: true, recent: true },
+               hours: 51600, age_hours: 80, in_drive_log: true, recent: true, lba_first_failure: null,
+               first_seen_at: '2026-01-01T00:00:00+00:00', last_seen_at: '2026-01-01T00:00:00+00:00' },
       conveyance: null,
       long: { protocol: 'scsi', type_code: 2, type: 'Background long', kind: 'long', result: 'Failed in segment', drive_report: 'failed',
-              hours: 50000, age_hours: 1680, in_drive_log: true, recent: false },
+              hours: 50000, age_hours: 1680, in_drive_log: true, recent: false, lba_first_failure: null,
+              first_seen_at: '2026-01-01T00:00:00+00:00', last_seen_at: '2026-01-01T00:00:00+00:00' },
     },
     hours_reset: false, log_seen_at: null, log_missing: false,
   },
