@@ -67,6 +67,15 @@ def _ata_rows(data: dict) -> list[AttributeFact]:
     return rows
 
 
+def scsi_temperature(data: dict) -> int | None:
+    """A SAS drive's temperature, from its environmental reports page where
+    smartctl gives no temperature of its own (seen: a NetApp X377)."""
+    current = data.get("temperature", {}).get("current")
+    if current is None:
+        current = data.get("scsi_environmental_reports", {}).get("temperature_1", {}).get("current")
+    return current
+
+
 def _scsi_rows(data: dict) -> list[AttributeFact]:
     """Curated rows from SCSI/SAS error counters and log pages."""
     rows = []
@@ -82,12 +91,13 @@ def _scsi_rows(data: dict) -> list[AttributeFact]:
     ))
 
     temp = data.get("temperature", {})
-    if temp.get("current") is not None:
+    current = scsi_temperature(data)
+    if current is not None:
         trip = temp.get("drive_trip")
         rows.append(AttributeFact(
             key="temperature",
             label="Temperature",
-            value=f"{temp['current']}°C",
+            value=f"{current}°C",
             detail=f"Trip threshold {trip}°C" if trip is not None else None,
             signal="temp",
         ))
@@ -162,9 +172,9 @@ def _nvme_rows(data: dict) -> list[AttributeFact]:
             drive_report="ok" if crit == 0 else "failed",
         ))
 
-    temp_kelvin = log.get("temperature")
-    if temp_kelvin is not None:
-        rows.append(AttributeFact(key="temperature", label="Temperature", value=f"{temp_kelvin - 273}°C", signal="temp"))
+    temp = log.get("temperature")      # Celsius: smartctl has converted it
+    if temp is not None:
+        rows.append(AttributeFact(key="temperature", label="Temperature", value=f"{temp}°C", signal="temp"))
 
     spare = log.get("available_spare")
     threshold = log.get("available_spare_threshold")

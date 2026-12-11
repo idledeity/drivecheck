@@ -10,7 +10,7 @@ The DCSignals mapping is documented in drives.drive_models.DCSignals.
 import logging
 from dataclasses import asdict
 
-from drives.collector.probes.telemetry.smartctl_attributes import parse_attributes
+from drives.collector.probes.telemetry.smartctl_attributes import parse_attributes, scsi_temperature
 from drives.collector.probes.telemetry.smartctl_self_test_log import observed_self_tests, parse_self_test_log
 from drives.tools import smartctl
 from drives.drive_models import DCSignals, DriveContext, DriveSnapshot, DriveTelemetry, DriveType, ProbeRecord
@@ -89,6 +89,8 @@ _SATA_PHY_ERROR_IDS = {1, 3, 4, 5, 6}
 # Attribute ID -> (name the count means LBAs under, signal). Other names for
 # 241/242 (e.g. Host_Writes_32MiB) count in other units and aren't used.
 _ATA_LBA_COUNTERS = {0xF1: ("Total_LBAs_Written", "data_written"), 0xF2: ("Total_LBAs_Read", "data_read")}
+# Past this (114 years) attribute 9's raw value isn't a count of hours.
+_MAX_PLAUSIBLE_HOURS = 1_000_000
 _DEVSTAT_SECTORS = {"Logical Sectors Written": "data_written", "Logical Sectors Read": "data_read"}
 
 
@@ -123,8 +125,15 @@ def _map_ata(data: dict, logical_block_size: int | None = None) -> DCSignals:
     # that may encode min/max history alongside current temp (e.g. Seagate Exos).
     temp = data.get("temperature", {}).get("current") or attrs.get(0xBE) or attrs.get(0xC2)
 
+    # Likewise the hours: attribute 9's raw value on some drives (Seagate) packs
+    # minutes and milliseconds above them. The raw value is only for a read
+    # smartctl gives no hours for, and only where it can be hours alone.
+    hours = data.get("power_on_time", {}).get("hours")
+    if hours is None and (attrs.get(0x09) or 0) <= _MAX_PLAUSIBLE_HOURS:
+        hours = attrs.get(0x09)
+
     return DCSignals(
-        power_on_hours=attrs.get(0x09),
+        power_on_hours=hours,
         temp=temp,
         reallocated=attrs.get(0x05),
         pending=attrs.get(0xC5),
@@ -181,7 +190,7 @@ def _map_scsi(data: dict) -> DCSignals:
 
     return DCSignals(
         power_on_hours=data.get("power_on_time", {}).get("hours"),
-        temp=data.get("temperature", {}).get("current"),
+        temp=scsi_temperature(data),
         reallocated=data.get("scsi_grown_defect_list"),
         pending=pending,
         uncorrected=uncorrected,
@@ -199,12 +208,10 @@ def _map_nvme(data: dict) -> DCSignals:
     """Map NVMe health information log to DCSignals."""
     log = data.get("nvme_smart_health_information_log", {})
 
-    temp_kelvin = log.get("temperature")
-    temp = (temp_kelvin - 273) if temp_kelvin is not None else None
-
     return DCSignals(
         power_on_hours=log.get("power_on_hours"),
-        temp=temp,
+        # Celsius: the drive reports Kelvin, smartctl's JSON has it converted.
+        temp=log.get("temperature"),
         reallocated=None,
         pending=None,
         uncorrected=log.get("media_errors"),

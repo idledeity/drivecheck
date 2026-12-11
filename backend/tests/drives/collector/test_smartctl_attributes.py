@@ -115,8 +115,8 @@ def test_nvme_critical_warning_row():
     assert row.status == "crit"
 
 
-def test_nvme_temperature_converts_kelvin_to_celsius():
-    data = {"nvme_smart_health_information_log": {"temperature": 313}}
+def test_nvme_temperature_is_already_celsius_in_smartctl_json():
+    data = {"nvme_smart_health_information_log": {"temperature": 40}}
     rows = _judged(data, DriveType.NVME, temp="ok")
     row = next(r for r in rows if r.key == "temperature")
     assert row.value == "40°C"

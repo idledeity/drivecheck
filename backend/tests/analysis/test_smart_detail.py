@@ -183,7 +183,7 @@ def _nvme(**log):
 
 
 def test_nvme_named_fields_and_full_log():
-    detail = build_smart_detail(_nvme(critical_warning=0, temperature=310, available_spare=5,
+    detail = build_smart_detail(_nvme(critical_warning=0, temperature=37, available_spare=5,
                                       available_spare_threshold=10, percentage_used=85,
                                       data_units_written=1000, media_errors=0))
     fields = _fields(detail)

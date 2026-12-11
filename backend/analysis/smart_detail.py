@@ -147,7 +147,7 @@ def _common_status_fields(data: dict) -> list[dict]:
         rows.append(_field("status", "smart_status", "SMART overall", "PASSED" if passed else "FAILED",
                            status=_passed_status(passed), source="smart_status.passed"))
     support = data.get("smart_support", {})
-    if support:
+    if isinstance(support, dict) and support:   # older smartctl gives a bare true/false
         rows.append(_field("capabilities", "smart_enabled", "SMART available / enabled",
                            f"{_yes_no(support.get('available'))} / {_yes_no(support.get('enabled'))}",
                            source="smart_support"))
@@ -728,8 +728,8 @@ def _nvme(data: dict) -> tuple[list[dict], dict, set[str]]:
         status=_signal_status("uncorrected", log.get("media_errors")))
     temp = log.get("temperature")
     if temp is not None:
-        add("temperature", "temperature", "Current", temp - 273, "celsius",
-            status=_signal_status("temp", temp - 273))
+        add("temperature", "temperature", "Current", temp, "celsius",
+            status=_signal_status("temp", temp))
     add("temperature", "warning_temp_time", "Time above warning temp", log.get("warning_temp_time"), "minutes")
     add("temperature", "critical_comp_time", "Time above critical temp", log.get("critical_comp_time"), "minutes")
     for direction in ("read", "written"):
