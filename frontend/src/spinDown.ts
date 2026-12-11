@@ -32,7 +32,8 @@ export function spinDownConfirmation(drives: Drive[]): ConfirmRequest {
     : ` ${members} of them belong${members === 1 ? "s" : ""} to an array, pool or encrypted volume that isn't active here.`
   return {
     title: one ? "Spin down this drive for removal?" : `Spin down ${drives.length} drives for removal?`,
-    detail: `${drives.map(spinDownName).join("; ")}. ${one ? "It stops and disappears" : "They stop and disappear"} `
+    drives,
+    detail: `${one ? "It stops and disappears" : "They stop and disappear"} `
       + `from the system until plugged back in or brought back here.${array}`,
     confirmLabel: "Spin down",
   }

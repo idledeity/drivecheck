@@ -1,8 +1,11 @@
 import { createContext, useContext } from "react"
+import type { Drive } from "./types"
 
 export type ConfirmRequest = {
   /** The question, e.g. "Cancel Bad Block Scan?" */
   title: string
+  /** The drives it applies to, listed as chips under the question. */
+  drives?: Drive[]
   /** What happens if confirmed, in a sentence. */
   detail?: string
   /** The red button, naming the action: "Cancel task", never just "OK". */

@@ -1,0 +1,17 @@
+/* A confirmation that lists drives: wider, so the chips keep their full serials. */
+.confirm-card.with-drives { width: min(580px, calc(100vw - 32px)); }
+
+/* One drive per line; a long list scrolls so the buttons stay on screen. */
+.confirm-drives {
+  list-style: none;
+  margin: 4px 0 10px;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.confirm-drives > li { flex: none; align-items: center; gap: 2px 10px; }
+.confirm-drive-path { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 11px; color: var(--t2); }
+@media (max-width: 600px) { .confirm-drives > li .confirm-drive-path { padding-left: 12px; } }
