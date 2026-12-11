@@ -1665,6 +1665,26 @@ if __name__ == "__main__":
         help="Override server.port for this run only (doesn't touch the config file)")
     args = parser.parse_args()
 
+    host = cfg.get("server.host")
+    port = args.port if args.port is not None else cfg.get("server.port")
+    try:
+        ssl_context = tls.certificate_files()
+    except tls.TlsConfigError as e:
+        logger.error("can't start with HTTPS: %s", e)
+        sys.exit(1)
+    scheme = "https" if ssl_context else "http"
+
+    if not args.reload:
+        # Claimed before the services start, so a second backend exits here
+        # instead of polling the drives first. Requests wait until
+        # serve_forever() below.
+        try:
+            _server = make_server(host, port, app, threaded=True, ssl_context=ssl_context)
+        except SystemExit:  # werkzeug's answer to a failed bind, its reason only on stderr
+            logger.error("can't listen on %s:%d — is another DriveCheck backend already running?", host, port)
+            raise
+    tls.write_serving(ssl_context is not None)
+
     user_settings.init()
     db.init()
     removed_drives.load()
@@ -1681,22 +1701,11 @@ if __name__ == "__main__":
     atexit.register(job_registry.shutdown)
     atexit.register(notifier.stop)
 
-    host = cfg.get("server.host")
-    port = args.port if args.port is not None else cfg.get("server.port")
-    try:
-        ssl_context = tls.certificate_files()
-    except tls.TlsConfigError as e:
-        logger.error("can't start with HTTPS: %s", e)
-        sys.exit(1)
-    scheme = "https" if ssl_context else "http"
-    tls.write_serving(ssl_context is not None)
-
     if args.reload:
         # Reloader mode forks a child process and can't use the make_server path.
         app.run(host=host, port=port, debug=cfg.get("server.debug"), use_reloader=True,
                 ssl_context=ssl_context)
     else:
-        _server = make_server(host, port, app, threaded=True, ssl_context=ssl_context)
         logger.info("serving on %s://%s:%d", scheme, host, port)
         # SIGTERM (systemctl stop, kill) shuts down the same way as Ctrl-C.
         signal.signal(signal.SIGTERM, _raise_interrupt)
